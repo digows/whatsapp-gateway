@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-gateway",
-  "version": "3.0.2",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.9.1",
@@ -21,10 +21,10 @@
   "devDependencies": {
     "@apidevtools/swagger-parser": "13.1.0",
     "@asyncapi/parser": "3.6.6",
-    "@chat-adapter/state-memory": "4.43.0",
-    "@chat-adapter/state-redis": "4.43.0",
-    "@mastra/core": "1.79.0",
-    "@mastra/pg": "1.32.0",
+    "@chat-adapter/state-memory": "4.45.0",
+    "@chat-adapter/state-redis": "4.45.0",
+    "@mastra/core": "1.86.0",
+    "@mastra/pg": "1.38.0",
     "@types/better-sqlite3": "9.6.0",
     "@types/node": "26.5.1",
     "@types/pg": "8.23.1",

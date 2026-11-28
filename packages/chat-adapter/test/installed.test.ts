@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -75,9 +75,9 @@ test("packed and freshly installed Adapter runs released native Mastra channels 
         dependencies: {
           "@digows/whatsapp-gateway-contracts": `${archiveOrigin}/${contracts}`,
           "@digows/chat-adapter-whatsapp-gateway": `${archiveOrigin}/${adapter}`,
-          chat: "4.43.0",
-          "@mastra/core": "1.79.0",
-          "@chat-adapter/state-memory": "4.43.0",
+          chat: "4.45.0",
+          "@mastra/core": "1.86.0",
+          "@chat-adapter/state-memory": "4.45.0",
         },
       }),
     );
@@ -85,6 +85,7 @@ test("packed and freshly installed Adapter runs released native Mastra channels 
       join(directory, "pnpm-workspace.yaml"),
       JSON.stringify({
         blockExoticSubdeps: true,
+        strictPeerDependencies: true,
       }),
     );
     await execute("pnpm", ["--store-dir", store, "install", "--prefer-offline"], {
@@ -96,11 +97,17 @@ test("packed and freshly installed Adapter runs released native Mastra channels 
 import assert from 'node:assert/strict';
 import {GatewayCloudEventSchema} from '@digows/whatsapp-gateway-contracts';
 import {WhatsAppGatewayAdapter} from '@digows/chat-adapter-whatsapp-gateway';
-import {createMastraGatewayExample} from '@digows/chat-adapter-whatsapp-gateway/examples/mastra';
+import {readFileSync} from 'node:fs';
+const manifest = JSON.parse(readFileSync('node_modules/@digows/chat-adapter-whatsapp-gateway/package.json'));
+for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
+  assert.ok(Object.keys(manifest[field] ?? {}).every(name => !name.startsWith('@mastra/')));
+}
+assert.throws(() => import.meta.resolve('@digows/chat-adapter-whatsapp-gateway/examples/mastra'), {
+  code: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
+});
 assert.equal(typeof GatewayCloudEventSchema.parse,'function');
 assert.equal(typeof WhatsAppGatewayAdapter,'function');
-assert.equal(typeof createMastraGatewayExample,'function');
-for(const name of ['@digows/whatsapp-gateway-contracts','@digows/chat-adapter-whatsapp-gateway','@digows/chat-adapter-whatsapp-gateway/examples/mastra']) {
+for(const name of ['@digows/whatsapp-gateway-contracts','@digows/chat-adapter-whatsapp-gateway']) {
   assert.ok(import.meta.resolve(name).includes('/dist/'));
 }
 `;
@@ -126,7 +133,7 @@ for(const name of ['@digows/whatsapp-gateway-contracts','@digows/chat-adapter-wh
     await writeFile(filename, JSON.stringify(configuration), { mode: 0o600 });
     const program = `
 import {WhatsAppGatewayAdapter,GatewayRemoteClient,GatewayHttpClient} from '@digows/chat-adapter-whatsapp-gateway';
-import {createMastraGatewayExample} from '@digows/chat-adapter-whatsapp-gateway/examples/mastra';
+import {createMastraGatewayExample} from './mastra.ts';
 import {signGatewayWebhook,outboundMessageDigest} from '@digows/whatsapp-gateway-contracts';
 import {createMemoryState} from '@chat-adapter/state-memory';
 import {InMemoryStore} from '@mastra/core/storage';
@@ -161,6 +168,10 @@ try {
 } finally {await composition.mastra.shutdown();}
 `;
     const entry = join(directory, "consumer.mjs");
+    await copyFile(
+      join(repository, "packages/chat-adapter/examples/mastra.ts"),
+      join(directory, "mastra.ts"),
+    );
     await writeFile(entry, program);
     const result = await execute(process.execPath, [entry, filename], {
       cwd: directory,
@@ -183,8 +194,8 @@ try {
       "adapterUrl" in observation && typeof observation.adapterUrl === "string"
         && observation.adapterUrl.includes("/dist/src/index.js"),
     );
-    assert.ok("mastra" in observation && observation.mastra === "1.79.0");
-    assert.ok("chat" in observation && observation.chat === "4.43.0");
+    assert.ok("mastra" in observation && observation.mastra === "1.86.0");
+    assert.ok("chat" in observation && observation.chat === "4.45.0");
   }
   finally
   {

@@ -551,7 +551,7 @@ query/decoder fixtures qualify the implemented profile, not current live WhatsAp
 
 ## Chat SDK and Mastra integration boundary
 
-`WhatsAppGatewayAdapter` implements the published `chat@4.43.0` Adapter. Its remote
+`WhatsAppGatewayAdapter` implements the published `chat@4.45.0` Adapter. Its remote
 `GatewayRemoteClient` uses actual HTTP or Redis Streams requests, polling durable
 command results and preserving scoped operation outcomes. Timeout errors retain
 the original request identity; no fresh-key retry is performed. Redis result
@@ -609,7 +609,7 @@ Disconnect stops intake and waits for active handlers before closing its client.
 
 The reproducible generic composition is
 `packages/chat-adapter/examples/mastra.ts`, exercised against released
-`@mastra/core@1.79.0`, actual `AgentChannels`, `Agent` and `chat@4.43.0` with a
+`@mastra/core@1.86.0`, actual `AgentChannels`, `Agent` and `chat@4.45.0` with a
 controlled outer model boundary, real transport and SQL. Mastra is a consumer/test
 dependency, not a gateway runtime dependency. The fixture uses native in-memory
 Mastra storage only for framework state; it does not claim durable agent runs.

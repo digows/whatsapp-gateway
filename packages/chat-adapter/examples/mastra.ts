@@ -1,8 +1,8 @@
+import type { WhatsAppGatewayAdapter } from "@digows/chat-adapter-whatsapp-gateway";
 import { Agent, type AgentConfig } from "@mastra/core/agent";
 import { Mastra } from "@mastra/core/mastra";
 import type { MastraCompositeStore } from "@mastra/core/storage";
 import type { StateAdapter } from "chat";
-import type { WhatsAppGatewayAdapter } from "../src/adapter.ts";
 export interface MastraGatewayExampleConfiguration
 {
   readonly adapter: WhatsAppGatewayAdapter;

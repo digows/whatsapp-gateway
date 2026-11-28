@@ -423,7 +423,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
 
 for (const transport of ["http", "redis"] as const)
 {
-  test(`released Mastra 1.79.0 channels and Chat 4.43.0 produce a native reply through ${transport}`, async () =>
+  test(`released Mastra channels and Chat SDK produce a native reply through ${transport}`, async () =>
   {
     const fixture = new RemoteFixture();
     let mastra: Mastra | undefined;

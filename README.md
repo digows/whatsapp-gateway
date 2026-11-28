@@ -223,9 +223,8 @@ alone is not proof of publication.
 
 ### Versioning and releases
 
-The repository, runtime, contracts and Chat Adapter share **SemVer 2.0.3**.
-Git tags use `v<version>` (for example `v2.0.3`); GHCR uses `2.0.3`, the moving major alias `2`,
-and `latest`. Release 2.0.0 remains the original ARM64 artifact. New publications qualify both
+The repository, runtime, contracts and Chat Adapter share the version in the repository manifest.
+Git tags use `v<version>`; GHCR publishes the version, its moving major alias, and `latest`. Release 2.0.0 remains the original ARM64 artifact. New publications qualify both
 native architectures before assembling their shared image tag. Pin the version or, for immutable
 deployments, the image digest reported in the GitHub Release. The SHA image tag identifies its source commit.
 Major and latest aliases can move on subsequent stable releases.
@@ -240,9 +239,9 @@ and run `pnpm release:check`. After review, push the accepted main commit and cr
 on that exact commit:
 
 ```sh
-git tag -a v2.0.3 <accepted-commit> -m 'WhatsApp Gateway 2.0.3'
+git tag -a v4.0.0 <accepted-commit> -m 'WhatsApp Gateway 4.0.0'
 git push origin main
-git push origin v2.0.3
+git push origin v4.0.0
 ```
 
 The tag workflow rejects mismatched versions, lightweight tags and commits outside main. It runs
@@ -443,7 +442,7 @@ The [Chat SDK Adapter](packages/chat-adapter/src/index.ts) exposes `postWithKey(
 
 ### Chat SDK and Mastra interoperability
 
-Qualified versions: **Chat SDK 4.43.0** and **Mastra core 1.79.0**. The
+The Adapter targets **Chat SDK 4.45.0**. The integration tests use **Mastra core 1.86.0**. The
 [generic Mastra composition](packages/chat-adapter/examples/mastra.ts) uses native Agent channels,
 with the gateway Adapter configured on the consumer side. Actual integration scenarios exercise
 inbound handling, model-generated replies over HTTP and Redis, history, callbacks, lazy media,
@@ -467,11 +466,11 @@ These limits are documented in the [owning use case](docs/use-cases/gateway-core
 
 ### Install the consumer packages
 
-Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 2.0.3:
+Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.0.0:
 
 ```sh
-gh release download v2.0.3 --repo digows/whatsapp-gateway \
-  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-2.0.3
+gh release download v4.0.0 --repo digows/whatsapp-gateway \
+  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.0.0
 cd gateway-2.0.3
 shasum -a 256 -c SHA256SUMS
 ```
@@ -493,16 +492,13 @@ release checksums above, install the immutable versioned URLs:
 
 ```sh
 pnpm add \
-  https://github.com/digows/whatsapp-gateway/releases/download/v2.0.3/digows-whatsapp-gateway-contracts-2.0.3.tgz \
-  https://github.com/digows/whatsapp-gateway/releases/download/v2.0.3/digows-chat-adapter-whatsapp-gateway-2.0.3.tgz \
-  chat@4.43.0
-# Only consumers using the optional Mastra composition need this peer:
-pnpm add @mastra/core@1.79.0
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.0.0/digows-whatsapp-gateway-contracts-4.0.0.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.0.0/digows-chat-adapter-whatsapp-gateway-4.0.0.tgz \
+  chat@4.45.0
 ```
 
-Import the compiled Adapter from `@digows/chat-adapter-whatsapp-gateway`. The optional
-`@digows/chat-adapter-whatsapp-gateway/examples/mastra` export provides
-`createMastraGatewayExample({ adapter, model, state, storage })`, using released native channels.
+Import the compiled Adapter from `@digows/chat-adapter-whatsapp-gateway`. Mastra consumers install their own framework version and configure native channels with the Adapter.
+Use the [source example](packages/chat-adapter/examples/mastra.ts) as consumer code.
 The consumer supplies actual model credentials, Chat state and Mastra storage; the gateway owns none
 of them. The installed-package test fetches both packed archives over local HTTP and installs them
 with pnpm 12.9.1, `blockExoticSubdeps: true` and no overrides. Its native Mastra composition uses a
