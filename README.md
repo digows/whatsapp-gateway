@@ -239,9 +239,9 @@ and run `pnpm release:check`. After review, push the accepted main commit and cr
 on that exact commit:
 
 ```sh
-git tag -a v4.0.0 <accepted-commit> -m 'WhatsApp Gateway 4.0.0'
+git tag -a v4.0.1 <accepted-commit> -m 'WhatsApp Gateway 4.0.1'
 git push origin main
-git push origin v4.0.0
+git push origin v4.0.1
 ```
 
 The tag workflow rejects mismatched versions, lightweight tags and commits outside main. It runs
@@ -466,12 +466,12 @@ These limits are documented in the [owning use case](docs/use-cases/gateway-core
 
 ### Install the consumer packages
 
-Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.0.0:
+Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.0.1:
 
 ```sh
-gh release download v4.0.0 --repo digows/whatsapp-gateway \
-  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.0.0
-cd gateway-2.0.3
+gh release download v4.0.1 --repo digows/whatsapp-gateway \
+  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.0.1
+cd gateway-4.0.1
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -492,8 +492,8 @@ release checksums above, install the immutable versioned URLs:
 
 ```sh
 pnpm add \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.0.0/digows-whatsapp-gateway-contracts-4.0.0.tgz \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.0.0/digows-chat-adapter-whatsapp-gateway-4.0.0.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.0.1/digows-whatsapp-gateway-contracts-4.0.1.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.0.1/digows-chat-adapter-whatsapp-gateway-4.0.1.tgz \
   chat@4.45.0
 ```
 

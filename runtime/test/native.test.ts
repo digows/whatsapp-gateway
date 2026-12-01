@@ -666,3 +666,57 @@ test("native quote content is reconstructed from its scoped retained envelope af
     await instance.close();
   }
 });
+
+test("reports the current WhatsApp Web revision on the first socket and on a restart after pairing", async () =>
+{
+  const id = randomUUID();
+  await store.createAccount(id);
+  let connection: BaileysConnection | undefined;
+  const fixtures: NativeSocketFixture[] = [];
+  const versions: unknown[] = [];
+  let reads = 0;
+  const reporting = new Gateway(store, (_account, lease) =>
+  {
+    connection = new BaileysConnection(
+      store,
+      lease,
+      media,
+      configuration =>
+      {
+        versions.push(configuration.version);
+        const fixture = new NativeSocketFixture(configuration);
+        fixtures.push(fixture);
+        return fixture.socket;
+      },
+      30000,
+      10000,
+      undefined,
+      {
+        current: async () =>
+        {
+          reads++;
+          return [2, 3000, 1056616254];
+        },
+      },
+    );
+    return connection;
+  });
+  try
+  {
+    await reporting.start(id);
+    const first = fixtures[0];
+    assert.ok(first);
+    first.pair();
+    first.update("open");
+    await connection?.drainEvents();
+    first.update("close", 515);
+    await connection?.drainEvents();
+    assert.equal(fixtures.length, 2);
+    assert.deepEqual(versions, [[2, 3000, 1056616254], [2, 3000, 1056616254]]);
+    assert.equal(reads, 2);
+  }
+  finally
+  {
+    await reporting.close();
+  }
+});

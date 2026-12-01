@@ -4,6 +4,7 @@ import type { Logger } from "pino";
 import { GatewayPrincipal } from "../domain/authorization.ts";
 import { describeWhatsAppError } from "../domain/error-details.ts";
 import { BaileysConnection } from "../infrastructure/baileys/baileys-connection.ts";
+import { WhatsAppWebVersionSource } from "../infrastructure/baileys/whatsapp-web-version.ts";
 import { GatewayHttpTransport, type GatewayHttpWorkspace } from "../infrastructure/http/transport.ts";
 import { GatewayRedisTransport } from "../infrastructure/redis/transport.ts";
 import { createMediaStorage, type MediaStorageResources } from "../infrastructure/s3/configuration.ts";
@@ -48,10 +49,12 @@ export class GatewayRuntime
   private starting: Promise<void> | undefined;
   private closing: Promise<void> | undefined;
   private running = false;
+  private readonly webVersion: WhatsAppWebVersionSource;
   constructor(input: unknown, private readonly connectionFactory?: GatewayConnectionFactory)
   {
     this.configuration = GatewayRuntimeConfigurationSchema.parse(input);
     this.logger = createRuntimeLogger(this.configuration.logging);
+    this.webVersion = new WhatsAppWebVersionSource(this.scopeLogger("baileys"));
   }
   get origin(): string | null
   {
@@ -131,6 +134,7 @@ export class GatewayRuntime
               30000,
               10000,
               this.scopeLogger("baileys", account).child({ generation: lease.generation }),
+              this.webVersion,
             ),
         configuration.gateway,
         this.media?.repository,

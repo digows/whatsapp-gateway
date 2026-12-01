@@ -387,6 +387,13 @@ native restart-required (515) recreates the socket using the saved identity even
 `registered` flag remains false. Logout (401) clears revoked authentication. Other paired closes
 use bounded reconnection; no full historical-chat download is requested.
 
+Every socket reports the current WhatsApp Web revision, because WhatsApp refuses a revision it
+considers outdated and the pinned Baileys default ages with each WhatsApp release. The standalone
+runtime reads the revision from WhatsApp Web (`sw.js`) with a five-second bound and shares it across
+the process for six hours. A failed read keeps the last revision read, or the Baileys default when
+none was read, logs `whatsapp_web_version_unavailable`, and the next socket reads again. A connection
+built without a revision source keeps the Baileys default.
+
 `restore()` makes one pass over this workspace's accounts with saved paired credentials; it skips
 accounts already owned elsewhere. It does not continuously claim idle accounts or initiate new QR
 pairing for logged-out accounts. Stop drains work, closes the socket, flushes authentication and

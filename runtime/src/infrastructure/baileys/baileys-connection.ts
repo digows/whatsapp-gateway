@@ -40,6 +40,7 @@ import { BaileysMessageCache } from "./baileys-message-cache.ts";
 import { prepareOutboundContent } from "./baileys-outbound-content.ts";
 import { closeBaileysSocket, withBaileysTimeout } from "./baileys-socket-lifecycle.ts";
 import { BaileysProtocolLogger } from "./protocol-logger.ts";
+import type { WhatsAppWebVersionSource } from "./whatsapp-web-version.ts";
 export type SocketConfiguration = Parameters<typeof makeWASocket>[0];
 export type SocketFactory = (configuration: SocketConfiguration) => WASocket;
 const NativeGroupParticipantSchema = z.object({
@@ -81,6 +82,7 @@ export class BaileysConnection implements WhatsAppConnection
     private readonly pairingTimeoutMs = 30000,
     private readonly registrationTimeoutMs = 10000,
     private readonly logger: Logger = pino(),
+    private readonly webVersion: Pick<WhatsAppWebVersionSource, "current"> | null = null,
   )
   {
     if (
@@ -114,12 +116,15 @@ export class BaileysConnection implements WhatsAppConnection
     this.logger.info({ event: "socket_starting", paired: Boolean(this.authentication.creds.me) });
     this.pairingDeadline = Date.now() + this.pairingTimeoutMs;
     await events.state("CONNECTING");
-    this.createSocket();
+    await this.createSocket();
   }
-  private createSocket(): void
+  private async createSocket(): Promise<void>
   {
     if (this.stopped || !this.lease.alive || !this.authentication) return;
+    const version = await this.webVersion?.current();
+    if (this.stopped || !this.lease.alive || !this.authentication || this.socket) return;
     const socket = this.factory({
+      ...(version === undefined ? {} : { version }),
       auth: this.authentication,
       logger: new BaileysProtocolLogger(this.logger, () => this.stopped),
       syncFullHistory: false,
@@ -217,7 +222,7 @@ export class BaileysConnection implements WhatsAppConnection
           }
           if (code === DisconnectReason.restartRequired && paired)
           {
-            this.createSocket();
+            await this.createSocket();
             return;
           }
           if (!paired)
@@ -235,7 +240,7 @@ export class BaileysConnection implements WhatsAppConnection
           }
           const wait = Math.min(900000, 30000 * 2 ** Math.min(this.retry++, 10))
             * (0.8 + Math.random() * 0.4);
-          this.timer = setTimeout(() => this.createSocket(), wait);
+          this.timer = setTimeout(() => void this.createSocket(), wait);
           this.timer.unref();
         }
       }));
