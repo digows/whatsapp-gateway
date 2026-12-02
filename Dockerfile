@@ -5,6 +5,7 @@ RUN npm install --global pnpm@12.9.1
 WORKDIR /build
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 COPY scripts scripts
+COPY patches patches
 COPY packages/contracts packages/contracts
 COPY packages/chat-adapter packages/chat-adapter
 COPY runtime runtime

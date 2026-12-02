@@ -6,6 +6,8 @@
 !scripts/
 !scripts/build.mjs
 !scripts/release.mjs
+!patches/
+!patches/libsignal@6.0.0.patch
 !packages/
 !packages/contracts/
 !packages/contracts/package.json

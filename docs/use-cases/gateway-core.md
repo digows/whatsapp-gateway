@@ -385,7 +385,11 @@ bounded deadline; refreshing a QR does not create an unlimited attempt. `restart
 Authentication/Signal writes are serialized and generation checked. A successful scan followed by
 native restart-required (515) recreates the socket using the saved identity even when Baileys'
 `registered` flag remains false. Logout (401) clears revoked authentication. Other paired closes
-use bounded reconnection; no full historical-chat download is requested.
+use bounded reconnection; no full historical-chat download is requested. The stream error that closes
+a connection is logged with the reason element's name, its `type` and the stream code, so a logout
+WhatsApp initiates can be told apart from a replaced or removed device without logging addresses or
+keys. Signal sessions are never written to the console: the libsignal dependency is patched to drop
+its session dumps.
 
 Every socket reports the current WhatsApp Web revision, because WhatsApp refuses a revision it
 considers outdated and the pinned Baileys default ages with each WhatsApp release. The standalone

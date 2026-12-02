@@ -162,6 +162,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  libsignal@6.0.0: aa86346380c75659d1aed490e71eaea05f6f03455a1ba220079749e41b9187cb
+
 importers:
 
   .:
@@ -3621,7 +3624,7 @@ snapshots:
       '@cacheable/node-cache': 1.7.6
       '@hapi/boom': 9.1.4
       async-mutex: 0.5.0
-      libsignal: 6.0.0
+      libsignal: 6.0.0(patch_hash=aa86346380c75659d1aed490e71eaea05f6f03455a1ba220079749e41b9187cb)
       lru-cache: 11.5.3
       music-metadata: 11.16.1
       p-queue: 9.3.5
@@ -4264,7 +4267,7 @@ snapshots:
 
   leven@3.1.0: {}
 
-  libsignal@6.0.0:
+  libsignal@6.0.0(patch_hash=aa86346380c75659d1aed490e71eaea05f6f03455a1ba220079749e41b9187cb):
     dependencies:
       curve25519-js: 0.0.4
       protobufjs: 7.6.6

@@ -168,8 +168,12 @@ Logs are JSON with `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent
 Available component overrides are `runtime`, `sessions`, `baileys`, `http`, `redis`, `webhooks` and
 `fleet`. Session logs include scope/generation and state changes; HTTP logs include request identity,
 route, status and duration. Protocol logs keep classified signals or hashes and safe error codes,
-without raw protocol objects, message bodies, QR/authentication material or credentials. Intentional
-socket shutdown is logged at debug level without an error stack.
+without raw protocol objects, message bodies, QR/authentication material or credentials. A stream
+error WhatsApp sends to close the connection is logged as `stream errored out` with `streamError`:
+the reason element's name, its `type` and the stream code, such as `conflict`, `device_removed` and
+`401`, each kept only when it is a short protocol name. Intentional socket shutdown is logged at debug
+level without an error stack. The libsignal dependency is patched (`patches/`) so it never writes a
+Signal session, with its keys, to the console.
 
 ### Run the container
 
@@ -239,9 +243,9 @@ and run `pnpm release:check`. After review, push the accepted main commit and cr
 on that exact commit:
 
 ```sh
-git tag -a v4.0.1 <accepted-commit> -m 'WhatsApp Gateway 4.0.1'
+git tag -a v4.0.2 <accepted-commit> -m 'WhatsApp Gateway 4.0.2'
 git push origin main
-git push origin v4.0.1
+git push origin v4.0.2
 ```
 
 The tag workflow rejects mismatched versions, lightweight tags and commits outside main. It runs
@@ -466,12 +470,12 @@ These limits are documented in the [owning use case](docs/use-cases/gateway-core
 
 ### Install the consumer packages
 
-Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.0.1:
+Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.0.2:
 
 ```sh
-gh release download v4.0.1 --repo digows/whatsapp-gateway \
-  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.0.1
-cd gateway-4.0.1
+gh release download v4.0.2 --repo digows/whatsapp-gateway \
+  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.0.2
+cd gateway-4.0.2
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -492,8 +496,8 @@ release checksums above, install the immutable versioned URLs:
 
 ```sh
 pnpm add \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.0.1/digows-whatsapp-gateway-contracts-4.0.1.tgz \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.0.1/digows-chat-adapter-whatsapp-gateway-4.0.1.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.0.2/digows-whatsapp-gateway-contracts-4.0.2.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.0.2/digows-chat-adapter-whatsapp-gateway-4.0.2.tgz \
   chat@4.45.0
 ```
 

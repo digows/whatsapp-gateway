@@ -15,7 +15,16 @@ const safeSignals = new Set([
   "xml send",
   "closing socket",
   "opened connection to WA",
+  "stream errored out",
 ]);
+/** WhatsApp's stream error names, such as conflict or device_removed: never an address, key or free text. */
+const streamErrorToken = /^[A-Za-z0-9_.-]{1,64}$/u;
+
+type StreamErrorDetails = {
+  reason?: string;
+  type?: string;
+  code?: string;
+};
 /** Protocol objects and free-form strings may contain QR/auth keys, JIDs or message bodies. */
 export class BaileysProtocolLogger implements NativeLogger
 {
@@ -68,6 +77,7 @@ export class BaileysProtocolLogger implements NativeLogger
     const failure = typeof value === "object" && value !== null && "err" in value
       ? describeWhatsAppError(value.err)
       : undefined;
+    const streamError = candidate === "stream errored out" ? describeStreamError(value) : undefined;
     this.logger[level]({
       event: "baileys_protocol",
       signal: safeSignals.has(candidate) ? candidate : "unclassified",
@@ -75,6 +85,41 @@ export class BaileysProtocolLogger implements NativeLogger
         ? { signalHash: createHash("sha256").update(candidate).digest("hex") }
         : {}),
       ...(failure ? { failure } : {}),
+      ...(streamError ? { streamError } : {}),
     });
   }
+}
+
+/** The reason WhatsApp gave for closing the stream: the reason element's name, its type and the stream code. */
+function describeStreamError(value: unknown): StreamErrorDetails | undefined
+{
+  if (typeof value !== "object" || value === null) return undefined;
+  const reasonNode = "reasonNode" in value ? value.reasonNode : undefined;
+  const fullErrorNode = "fullErrorNode" in value ? value.fullErrorNode : undefined;
+  const reason = token(nodeField(reasonNode, "tag"));
+  const type = token(nodeAttribute(reasonNode, "type"));
+  const code = token(nodeAttribute(fullErrorNode, "code"));
+  if (reason === undefined && type === undefined && code === undefined) return undefined;
+  return {
+    ...(reason === undefined ? {} : { reason }),
+    ...(type === undefined ? {} : { type }),
+    ...(code === undefined ? {} : { code }),
+  };
+}
+
+function nodeField(node: unknown, field: string): unknown
+{
+  if (typeof node !== "object" || node === null) return undefined;
+  const value: unknown = Reflect.get(node, field);
+  return value;
+}
+
+function nodeAttribute(node: unknown, attribute: string): unknown
+{
+  return nodeField(nodeField(node, "attrs"), attribute);
+}
+
+function token(value: unknown): string | undefined
+{
+  return typeof value === "string" && streamErrorToken.test(value) ? value : undefined;
 }
