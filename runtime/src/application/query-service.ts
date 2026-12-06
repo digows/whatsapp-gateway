@@ -98,6 +98,9 @@ export class GatewayQueryService
         };
         break;
       }
+      case "group.get":
+        result = { name: await this.gateway.groupName(request.accountId, request.chatAddress) };
+        break;
     }
     return GatewayQueryResponseSchema.parse({ ...identity, result });
   }

@@ -29,6 +29,8 @@ export interface WhatsAppConnection
 {
   start(account: Account, events: ConnectionEvents): Promise<void>;
   lookupContactAddress(address: string): Promise<ContactRegistration>;
+  /** The current name of a group chat the account belongs to. */
+  readGroupName(chatAddress: string): Promise<string>;
   prepare(message: OutboundMessage, index: number, nativeId: string): Promise<PreparedWhatsAppSend>;
   send(prepared: PreparedWhatsAppSend): Promise<WhatsAppSendReceipt | void>;
   presence(chat: string, composing: boolean): Promise<void>;

@@ -16,6 +16,9 @@ export class NativeSocketFixture
   readonly sent: SentNative[] = [];
   readonly authentication: AuthenticationState;
   registration: RegistrationQuery | undefined;
+  /** The subject each group's metadata carries; a group not listed fails like an unknown group. */
+  readonly groupSubjects = new Map<string, string>();
+  readonly groupQueries: string[] = [];
   closed = false;
   readonly socket: WASocket;
   constructor(configuration: SocketConfiguration)
@@ -47,6 +50,13 @@ export class NativeSocketFixture
       {
         if (!this.registration) throw new Error("Contact query fixture is not configured");
         return this.registration(query);
+      },
+      groupMetadata: async (jid: string) =>
+      {
+        this.groupQueries.push(jid);
+        const subject = this.groupSubjects.get(jid);
+        if (subject === undefined) throw new Error("item-not-found");
+        return { id: jid, subject, participants: [] };
       },
       signalRepository: { lidMapping: { getPNForLID: async () => undefined } },
       sendMessage: async (

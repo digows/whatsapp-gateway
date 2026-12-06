@@ -23,6 +23,9 @@ export const GatewayMediaBytesSchema = z.strictObject({
     context.addIssue({ code: "custom", message: "Media encoding mismatch" });
   }
 });
+/** The group as WhatsApp currently names it; the name is written by the group's participants. */
+export const GatewayGroupSchema = z.strictObject({ name: z.string().min(1).max(512) });
+export type GatewayGroup = z.infer<typeof GatewayGroupSchema>;
 const fields = { ...GatewayRequestIdentitySchema.shape, apiVersion: z.literal("1") };
 export const GatewayMediaUploadSchema = z.strictObject({
   ...fields,
@@ -49,6 +52,7 @@ export const GatewayQuerySchema = z.discriminatedUnion("type", [
     messageId: z.string().min(1).max(512),
   }),
   z.strictObject({ ...fields, type: z.literal("media.read"), sourceId: z.string().min(1).max(16384) }),
+  z.strictObject({ ...fields, type: z.literal("group.get"), chatAddress: z.string().min(1).max(512) }),
 ]);
 export type GatewayQuery = z.infer<typeof GatewayQuerySchema>;
 export const GatewayQueryResponseSchema = z.discriminatedUnion("type", [
@@ -66,10 +70,12 @@ export const GatewayQueryResponseSchema = z.discriminatedUnion("type", [
     type: z.literal("media.read"),
     result: GatewayMediaBytesSchema,
   }),
+  z.strictObject({ ...fields, type: z.literal("group.get"), result: GatewayGroupSchema }),
 ]).superRefine((response, context) =>
 {
   if (
-    response.type !== "media.read" && response.type !== "media.readStored" && response.result !== null
+    response.type !== "media.read" && response.type !== "media.readStored" && response.type !== "group.get"
+    && response.result !== null
     && (response.result.workspaceId !== response.workspaceId
       || response.result.accountId !== response.accountId)
   )

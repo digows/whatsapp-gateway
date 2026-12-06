@@ -7,6 +7,7 @@ export class ControlledConnection implements WhatsAppConnection
   readonly sent: PreparedWhatsAppSend[] = [];
   readonly typing: boolean[] = [];
   failSend = false;
+  readonly groupNames = new Map<string, string>();
   async start(_account: Account, events: ConnectionEvents): Promise<void>
   {
     this.events = events;
@@ -28,6 +29,12 @@ export class ControlledConnection implements WhatsAppConnection
   async lookupContactAddress(): Promise<ContactRegistration>
   {
     throw new Error("Registration fixture is not configured");
+  }
+  async readGroupName(chatAddress: string): Promise<string>
+  {
+    const name = this.groupNames.get(chatAddress);
+    if (name === undefined) throw new Error("WhatsApp group is unknown");
+    return name;
   }
   async presence(_chat: string, composing: boolean): Promise<void>
   {

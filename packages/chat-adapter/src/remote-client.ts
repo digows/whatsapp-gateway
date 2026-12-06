@@ -292,6 +292,12 @@ export class GatewayRemoteClient implements GatewayOperations
     if (response.type !== "account.get") throw new Error("Unexpected account result");
     return response.result;
   }
+  async groupName(accountId: string, chatAddress: string): Promise<string>
+  {
+    const response = await this.query({ ...this.identity(accountId), type: "group.get", chatAddress });
+    if (response.type !== "group.get") throw new Error("Unexpected group result");
+    return response.result.name;
+  }
   async operation(accountId: string, key: string): Promise<OperationResult>
   {
     const response = await this.query({ ...this.identity(accountId), type: "operation.get", key });

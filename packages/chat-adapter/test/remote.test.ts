@@ -104,6 +104,25 @@ for (const transport of ["http", "redis"] as const)
 }
 
 if (!redisUrl) throw new Error("Explicit isolated Redis fixture required");
+for (const transport of ["http", "redis"] as const)
+{
+  test(`group name reaches the scoped client over ${transport} and an unknown group fails`, async () =>
+  {
+    const fixture = new RemoteFixture();
+    try
+    {
+      await fixture.start("sqlite", transport);
+      const group = "120363000000000001@g.us";
+      fixture.socket.groupNames.set(group, "Casa da Praia");
+      assert.equal(await fixture.client.groupName(fixture.accountId, group), "Casa da Praia");
+      await assert.rejects(fixture.client.groupName(fixture.accountId, "120363000000000002@g.us"));
+    }
+    finally
+    {
+      await fixture.close();
+    }
+  });
+}
 for (const engine of ["sqlite", "postgresql"] as const)
 {
   for (const transport of ["http", "redis"] as const)

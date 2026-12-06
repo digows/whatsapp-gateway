@@ -51,6 +51,8 @@ export interface GatewayOperations
   operation(accountId: string, key: string): Promise<OperationResult>;
   presence(accountId: string, chatId: string, composing: boolean): Promise<void>;
   readMedia(accountId: string, sourceId: string): Promise<Uint8Array>;
+  /** The current name of a group chat the account belongs to. */
+  groupName(accountId: string, chatAddress: string): Promise<string>;
 }
 export const DeliveryObservationSchema = z.strictObject({
   channelMessageId: z.string().min(1),

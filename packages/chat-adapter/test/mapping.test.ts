@@ -50,6 +50,10 @@ class Operations implements GatewayOperations
     this.reads++;
     return Buffer.from("fixture");
   }
+  async groupName(): Promise<string>
+  {
+    throw new Error("Group fixture is not configured");
+  }
 }
 test("actual Chat SDK Message retains self-chat authorship and fetches media only on demand", async () =>
 {

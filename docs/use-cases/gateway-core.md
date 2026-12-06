@@ -716,12 +716,20 @@ readable only when its message identity is unambiguous, including cached objects
 No geographic rewriting or extra contact lookup changes the native correlation.
 
 `POST /v1/queries` uses `GatewayQuerySchema` for account/operation observations,
-retained history pages/messages, lazy native media and stored references. Queries
-are authorized before execution and do not need a locally connected account.
+retained history pages/messages, lazy native media, stored references and group names. Queries
+are authorized before execution and, except `group.get`, do not need a locally connected account.
 HTTP retains the optimized binary native-media GET route. JSON and Redis media
 responses use bounded base64, with its encoding overhead. HTTP's configured
 request-byte limit also bounds upload sizes; it defaults to 1 MiB and allows up
 to 16 MiB JSON, independently of the native media limit.
+
+`group.get` returns `{ name }`, the subject WhatsApp currently gives a group chat the account
+belongs to. It is the one query that asks WhatsApp at query time: it is not routed to the session
+owner, so it fails on an instance that does not own the account, and without a paired, connected
+socket. It also fails for an address that is not
+a group, a group WhatsApp does not know or the account is not in, an empty name, or no answer within
+the registration timeout. The name is written by the group's participants; the gateway does not
+store it.
 
 `POST /v1/media` accepts `GatewayMediaUploadSchema` when private object storage is
 configured. Bytes and metadata determine the scoped object key; repeated uploads

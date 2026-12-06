@@ -530,6 +530,23 @@ export class BaileysConnection implements WhatsAppConnection
     );
   }
 
+  async readGroupName(chatAddress: string): Promise<string>
+  {
+    if (!/^[0-9]+(?:-[0-9]+)?@g\.us$/u.test(chatAddress)) throw new Error("WhatsApp group address invalid");
+    const socket = this.socket;
+    if (!socket || this.stopped || !this.lease.alive || !this.authentication?.creds.me)
+    {
+      throw new Error("WhatsApp socket unavailable");
+    }
+    const metadata = await withBaileysTimeout(
+      socket.groupMetadata(chatAddress),
+      this.registrationTimeoutMs,
+      "group metadata",
+      this.abort.signal,
+    );
+    return metadata.subject;
+  }
+
   async send(prepared: PreparedWhatsAppSend): Promise<WhatsAppSendReceipt>
   {
     const socket = this.socket;

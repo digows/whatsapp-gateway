@@ -440,6 +440,11 @@ export class Gateway implements GatewayOperations
     }
     return result;
   }
+  async groupName(requestedAccountId: string, chatAddress: string): Promise<string>
+  {
+    const accountId = GatewayIdentifierSchema.parse(requestedAccountId);
+    return (await this.hosted(accountId)).connection.readGroupName(chatAddress);
+  }
   async operation(requestedAccountId: string, key: string): Promise<OperationResult>
   {
     const accountId = GatewayIdentifierSchema.parse(requestedAccountId);
