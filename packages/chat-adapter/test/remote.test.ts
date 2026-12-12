@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { SqlGatewayEventLog } from "../../../runtime/src/infrastructure/sql/event-log.ts";
 import { createMastraGatewayExample } from "../examples/mastra.ts";
-import { WhatsAppGatewayAdapter } from "../src/adapter.ts";
+import { GatewayEventBusyError, WhatsAppGatewayAdapter } from "../src/adapter.ts";
 import { GatewayRedisEvents } from "../src/redis-client.ts";
 import { GatewayHttpClient, GatewayRemoteClient } from "../src/remote-client.ts";
 import { RemoteFixture } from "./support/remote-fixture.ts";
@@ -635,7 +635,7 @@ test("actual Chat Adapter handles two events of one chat at once and keeps each 
     await fixture.adapter.processGatewayEvent(second);
     assert.deepEqual(handled, ["first", "second"]);
     // A redelivery of the event still in progress is refused, and once completed it is not handled again.
-    await assert.rejects(fixture.adapter.processGatewayEvent(first), /busy; retry delivery/);
+    await assert.rejects(fixture.adapter.processGatewayEvent(first), GatewayEventBusyError);
     release();
     await running;
     await fixture.adapter.processGatewayEvent(first);

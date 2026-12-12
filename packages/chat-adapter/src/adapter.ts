@@ -35,6 +35,18 @@ import { randomUUID } from "node:crypto";
 import { decodeGatewayAction, postableText, projectCard, renderWhatsAppFormatted } from "./formatting.ts";
 import { GatewayChatMapping, GatewayOutcomeError, type GatewayThread } from "./mapping.ts";
 import { GatewayRemoteClient } from "./remote-client.ts";
+/**
+ * Another handler owns this event right now. The delivery stays pending, unacknowledged, and is retried: the owner
+ * acknowledges it when done, or its lock expires and the next reclaim processes it.
+ */
+export class GatewayEventBusyError extends Error
+{
+  constructor(readonly eventId: string)
+  {
+    super("Gateway event handler is busy; retry delivery");
+    this.name = "GatewayEventBusyError";
+  }
+}
 export interface GatewayAdapterConfiguration extends AccountScope
 {
   readonly client: GatewayRemoteClient;
@@ -562,7 +574,7 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
     // One owner per event, not per chat: the messages of one chat are handled concurrently, and the consumer
     // decides how a newer message supersedes an earlier run.
     const lock = await state.acquireLock(`${this.getConcurrencyScope()}:gateway-intake:${eventId}`, 30000);
-    if (!lock) throw new Error("Gateway event handler is busy; retry delivery");
+    if (!lock) throw new GatewayEventBusyError(eventId);
     let lost = false;
     let renewal: Promise<void> = Promise.resolve();
     const timer = setInterval(() =>
