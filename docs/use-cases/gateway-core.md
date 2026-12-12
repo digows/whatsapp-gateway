@@ -607,9 +607,11 @@ Redis group retention remains operator/consumer-owned, not automatically deleted
 on disconnect. Both intake paths dispatch actual SDK message/action/reaction/
 update/delete methods. Ordinary messages pass `deduplicate:false` because SDK
 pre-handler deduplication would otherwise suppress a retry after handler failure.
-A conversation lock serializes adapter intake, with renewal while processing;
-completion is marked in the configured Chat StateAdapter only after the handler
-fulfills and the lock remains held. Completed-event retention defaults to seven
+An event lock makes each event's adapter intake exclusive, with renewal while
+processing; completion is marked in the configured Chat StateAdapter only after the
+handler fulfills and the lock remains held. Events of the same chat are not
+serialized: a later message is handled while an earlier one is still running, and
+the consumer decides how the newer message supersedes the earlier run. Completed-event retention defaults to seven
 days. Shared Redis StateAdapter reconstruction is exercised; in-memory state
 only protects one process lifetime. A crash after an application effect but before
 the marker can replay it; external application effects are not fenced by this

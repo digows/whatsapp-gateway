@@ -559,8 +559,10 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
     const threadId = this.encodeThreadId({ ...this.mapping.scope, chatId: raw.chatAddress });
     const completedKey = `${this.getConcurrencyScope()}:gateway-completed:${eventId}`;
     if (await state.get(completedKey)) return;
-    const lock = await state.acquireLock(`${this.getConcurrencyScope()}:gateway-intake:${threadId}`, 30000);
-    if (!lock) throw new Error("Gateway conversation handler is busy; retry delivery");
+    // One owner per event, not per chat: the messages of one chat are handled concurrently, and the consumer
+    // decides how a newer message supersedes an earlier run.
+    const lock = await state.acquireLock(`${this.getConcurrencyScope()}:gateway-intake:${eventId}`, 30000);
+    if (!lock) throw new Error("Gateway event handler is busy; retry delivery");
     let lost = false;
     let renewal: Promise<void> = Promise.resolve();
     const timer = setInterval(() =>

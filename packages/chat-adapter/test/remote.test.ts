@@ -600,3 +600,50 @@ test("actual Redis Chat state preserves completed event identity across Adapter 
     await fixture.close();
   }
 });
+
+test("actual Chat Adapter handles two events of one chat at once and keeps each event exclusive and once", async () =>
+{
+  const fixture = new RemoteFixture();
+  let chat: Chat | undefined;
+  try
+  {
+    await fixture.start("sqlite", "http");
+    const first = await fixture.inbound(randomUUID(), "first");
+    const second = await fixture.inbound(randomUUID(), "second");
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve =>
+    {
+      release = resolve;
+    });
+    const handled: string[] = [];
+    chat = new Chat({
+      userName: "agent",
+      adapters: { whatsapp: fixture.adapter },
+      state: createMemoryState(),
+      concurrency: "concurrent",
+    });
+    chat.onDirectMessage(async (_thread, message) =>
+    {
+      handled.push(message.text);
+      if (message.text === "first") await held;
+    });
+    await chat.initialize();
+    const running = fixture.adapter.processGatewayEvent(first);
+    for (let attempt = 0; attempt < 200 && !handled.includes("first"); attempt++) await delay(5);
+    assert.deepEqual(handled, ["first"]);
+    // A later message of the same chat no longer waits for the earlier handler.
+    await fixture.adapter.processGatewayEvent(second);
+    assert.deepEqual(handled, ["first", "second"]);
+    // A redelivery of the event still in progress is refused, and once completed it is not handled again.
+    await assert.rejects(fixture.adapter.processGatewayEvent(first), /busy; retry delivery/);
+    release();
+    await running;
+    await fixture.adapter.processGatewayEvent(first);
+    assert.deepEqual(handled, ["first", "second"]);
+  }
+  finally
+  {
+    await chat?.shutdown();
+    await fixture.close();
+  }
+});
