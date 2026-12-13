@@ -14,8 +14,8 @@ import { InboundImageContentSchema } from "./image-content.ts";
 import { LinkContentSchema } from "./link-content.ts";
 import { ListContentSchema } from "./list-content.ts";
 import { LocationContentSchema } from "./location-content.ts";
-import { MessageContextSchema } from "./message-context.ts";
 import { PollContentSchema } from "./poll-content.ts";
+import { InboundMessageContextSchema } from "./quoted-message.ts";
 import { InboundReactionContentSchema } from "./reaction-content.ts";
 import { SelectionContentSchema } from "./selection-content.ts";
 import { InboundStickerContentSchema } from "./sticker-content.ts";
@@ -34,7 +34,7 @@ const inboundMessageFields = {
   occurredAt: z.iso.datetime({ offset: true }),
 };
 
-const inboundContentFields = { ...inboundMessageFields, ...MessageContextSchema.shape };
+const inboundContentFields = { ...inboundMessageFields, ...InboundMessageContextSchema.shape };
 
 export const InboundMessageSchema = z.discriminatedUnion("contentKind", [
   InboundTextContentSchema.safeExtend(inboundContentFields),

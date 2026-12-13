@@ -598,6 +598,10 @@ available through `executeWithKey`, returning the actual operation outcome.
 operations use their outcome contract. Edit/delete/reaction targets resolve from
 observed sender/chat identity. Native quotes can load their original retained
 protocol envelope after a socket restart, validating chat/sender correlation.
+A received quote also carries the content its native quote holds, one level only:
+text and captions, contact cards and a location as content, other media by kind and
+caption without downloading it. Clients can alter quoted content, so it belongs to
+the quoting sender; an outbound quote remains a reference.
 
 Signed HTTP webhooks validate raw bytes, envelope ID and account scope before
 processing. `GatewayRedisEvents` checks the authenticated account stream and

@@ -28,6 +28,7 @@ export * from "./content/message-media-parts.ts";
 export * from "./content/message-reference.ts";
 export * from "./content/outbound-message.ts";
 export * from "./content/poll-content.ts";
+export * from "./content/quoted-message.ts";
 export * from "./content/reaction-content.ts";
 export * from "./content/selection-content.ts";
 export * from "./content/sticker-content.ts";

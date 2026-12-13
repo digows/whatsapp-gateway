@@ -1,4 +1,10 @@
-import type { MediaSource, MessageContext, MessageTarget } from "@digows/whatsapp-gateway-contracts";
+import {
+  type InboundMessageContext,
+  type MediaSource,
+  type MessageTarget,
+  type QuotedContent,
+  QuotedContentSchema,
+} from "@digows/whatsapp-gateway-contracts";
 import { normalizeMessageContent, proto, type WAMessage, type WAMessageKey } from "baileys";
 import { type NativeMedia, nativeMediaSource } from "./baileys-media-repository.ts";
 
@@ -71,16 +77,69 @@ function nativeContext(content: proto.IMessage): proto.IContextInfo | null | und
     ?? content.listMessage?.contextInfo ?? content.interactiveMessage?.contextInfo;
 }
 
-export async function inboundMessageContext(context: InboundContentContext): Promise<MessageContext>
+/** A quoted message's media, by kind and caption only: a quote's media is never downloaded. */
+function quotedMedia(content: proto.IMessage): QuotedContent | undefined
+{
+  const media = content.imageMessage
+    ? { contentKind: "IMAGE" as const, caption: content.imageMessage.caption }
+    : content.videoMessage ?? content.ptvMessage
+    ? { contentKind: "VIDEO" as const, caption: (content.videoMessage ?? content.ptvMessage)?.caption }
+    : content.audioMessage
+    ? { contentKind: "AUDIO" as const, caption: undefined }
+    : content.documentMessage
+    ? { contentKind: "FILE" as const, caption: content.documentMessage.caption }
+    : content.stickerMessage
+    ? { contentKind: "STICKER" as const, caption: undefined }
+    : undefined;
+  if (media === undefined) return undefined;
+  return media.caption === null || media.caption === undefined || media.caption === ""
+    ? { contentKind: media.contentKind }
+    : { contentKind: media.contentKind, caption: media.caption };
+}
+
+/**
+ * The content a native quote carries, one level only: the quote's own quote is ignored. Text, contact cards and a
+ * location go through the inbound mapper; anything else, or a quote the contract cannot hold, carries no content.
+ */
+async function quotedContent(
+  context: InboundContentContext,
+  native: proto.IContextInfo,
+): Promise<QuotedContent | undefined>
+{
+  const quoted = normalizeMessageContent(native.quotedMessage);
+  if (!quoted || !native.stanzaId) return undefined;
+  const media = quotedMedia(quoted);
+  if (media !== undefined) return media;
+  if (
+    !quoted.conversation && !quoted.extendedTextMessage && !quoted.contactMessage
+    && !quoted.contactsArrayMessage && !quoted.locationMessage
+  ) return undefined;
+  const mapped = await new BaileysInboundContent({
+    ...context,
+    message: {
+      key: { id: native.stanzaId, remoteJid: native.remoteJid ?? context.message.key.remoteJid ?? null },
+      messageTimestamp: context.message.messageTimestamp ?? null,
+      message: quoted,
+    },
+  }).normalize();
+  const content = QuotedContentSchema.safeParse(
+    mapped["contentKind"] === "TEXT" ? { contentKind: "TEXT", text: mapped["text"] } : mapped,
+  );
+  return content.success ? content.data : undefined;
+}
+
+export async function inboundMessageContext(context: InboundContentContext): Promise<InboundMessageContext>
 {
   const content = normalizeMessageContent(context.message.message);
   const native = content ? nativeContext(content) : undefined;
   if (!native) return {};
+  const quoted = native.stanzaId ? await quotedContent(context, native) : undefined;
   const quotedMessage = native.stanzaId
     ? {
       channelMessageId: native.stanzaId,
       ...(native.participant ? { senderAddress: await context.address(native.participant) } : {}),
       ...(native.remoteJid ? { chatAddress: await context.address(native.remoteJid) } : {}),
+      ...(quoted === undefined ? {} : { content: quoted }),
     }
     : undefined;
   return {
