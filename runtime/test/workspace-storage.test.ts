@@ -29,6 +29,15 @@ interface StoredAccount
 {
   readonly id: string;
 }
+interface FatalFailureLog
+{
+  readonly event?: string;
+  readonly failure?: Record<string, unknown>;
+}
+interface FailedProcess
+{
+  readonly stdout: string;
+}
 const executeProcess = promisify(execFile);
 const compiledCli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 const temporaryRoot = process.env["TMPDIR"];
@@ -332,6 +341,49 @@ test("standalone SQLite layout routes two workspaces and their accounts to separ
   finally
   {
     await runtime.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("migrate refuses a group-readable SQLite workspace file and logs its mode without its path", async () =>
+{
+  const directory = await mkdtemp(join(temporaryRoot, "workspace-mode-"));
+  const workspaceId = randomUUID();
+  const filename = join(directory, `${workspaceId}.sqlite`);
+  try
+  {
+    await writeFile(filename, "", { mode: 0o600 });
+    await chmod(filename, 0o660);
+    const operatorFilename = join(directory, "operator.json");
+    await writeFile(
+      operatorFilename,
+      JSON.stringify({
+        storage: { engine: "sqlite", mode: "local", directory },
+        workspaces: [{ workspaceId, accounts: [] }],
+        principals: [],
+        http: { enabled: false },
+      }),
+      { mode: 0o600 },
+    );
+    const failure = await executeProcess(process.execPath, [
+      compiledCli,
+      "migrate",
+      "--config",
+      operatorFilename,
+    ])
+      .then(
+        () => assert.fail("migrate accepted a group-readable workspace file"),
+        (error: FailedProcess) => error,
+      );
+    const fatal = failure.stdout.split("\n").filter(line => line.trim()).map(line =>
+      JSON.parse(line) as FatalFailureLog
+    ).find(entry => entry.event === "runtime_start_failed");
+    assert.deepEqual(fatal?.failure, { errorName: "PrivateFileRequiredError", fileMode: "660" });
+    assert.equal(failure.stdout.includes(directory), false);
+    assert.equal((await stat(filename)).mode & 0o777, 0o660);
+  }
+  finally
+  {
     await rm(directory, { recursive: true, force: true });
   }
 });

@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import pg from "pg";
 import pino, { type Logger } from "pino";
 import { z } from "zod";
-import { AccountOwnedError } from "../../domain/errors.ts";
+import { AccountOwnedError, PrivateFileRequiredError } from "../../domain/errors.ts";
 import { AccountLease } from "../../domain/gateway-store.ts";
 import { SqlGatewayStore } from "./gateway-store.ts";
 import type { GatewayTables } from "./tables.ts";
@@ -743,7 +743,7 @@ function ensurePrivateFile(filename: string): void
     const metadata = fstatSync(descriptor);
     if (!metadata.isFile() || (metadata.mode & 0o077) !== 0)
     {
-      throw new Error("SQLite authentication storage requires a private regular file (0600)");
+      throw new PrivateFileRequiredError((metadata.mode & 0o777).toString(8));
     }
   }
   finally

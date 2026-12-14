@@ -31,3 +31,13 @@ export class UnpairedAccountRecoveryError extends Error
     this.name = "UnpairedAccountRecoveryError";
   }
 }
+
+/** A SQLite authentication file that other users can read or write; it carries only the observed octal mode. */
+export class PrivateFileRequiredError extends Error
+{
+  constructor(readonly fileMode: string)
+  {
+    super("SQLite authentication storage requires a private regular file (0600)");
+    this.name = "PrivateFileRequiredError";
+  }
+}

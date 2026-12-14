@@ -1,8 +1,11 @@
+import { PrivateFileRequiredError } from "./errors.ts";
+
 export interface WhatsAppErrorDetails
 {
   readonly errorName: string;
   readonly errorCode?: string;
   readonly disconnectCode?: number;
+  readonly fileMode?: string;
 }
 
 /** Error messages and protocol payloads can contain credentials or message text. */
@@ -21,6 +24,7 @@ export function describeWhatsAppError(error: unknown): WhatsAppErrorDetails
     "WhatsAppSenderUnregisteredError",
     "WhatsAppRecipientUnregisteredError",
     "WhatsAppRecoveryExhaustedError",
+    "PrivateFileRequiredError",
   ]);
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
   const output = typeof error === "object" && error !== null && "output" in error ? error.output : undefined;
@@ -34,5 +38,6 @@ export function describeWhatsAppError(error: unknown): WhatsAppErrorDetails
         && typeof output.statusCode === "number"
       ? { disconnectCode: output.statusCode }
       : {}),
+    ...(error instanceof PrivateFileRequiredError ? { fileMode: error.fileMode } : {}),
   };
 }
