@@ -32,6 +32,37 @@ export class GatewayOutcomeError extends Error
     this.name = "GatewayOutcomeError";
   }
 }
+/**
+ * The thread id of one chat of one account: `whatsapp-gateway:` and the base64url JSON of workspace, account and chat.
+ * Persisted thread ids depend on these exact bytes.
+ */
+export function encodeGatewayThreadId(value: GatewayThread): string
+{
+  const scope = AccountScopeSchema.parse({ workspaceId: value.workspaceId, accountId: value.accountId });
+  return `whatsapp-gateway:${
+    Buffer.from(JSON.stringify([scope.workspaceId, scope.accountId, value.chatId])).toString("base64url")
+  }`;
+}
+/** The chat a canonical gateway thread id names, with its workspace and account; any other id is refused. */
+export function decodeGatewayThreadId(value: string): GatewayThread
+{
+  if (!value.startsWith("whatsapp-gateway:")) throw new Error("Invalid gateway thread");
+  const parsed: unknown = JSON.parse(Buffer.from(value.slice(17), "base64url").toString());
+  if (
+    !Array.isArray(parsed) || parsed.length !== 3
+    || parsed.some(item => typeof item !== "string" || item.length === 0)
+  ) throw new Error("Invalid gateway thread");
+  const workspaceId: unknown = parsed[0];
+  const accountId: unknown = parsed[1];
+  const chatId: unknown = parsed[2];
+  if (typeof workspaceId !== "string" || typeof accountId !== "string" || typeof chatId !== "string")
+  {
+    throw new Error("Invalid gateway thread");
+  }
+  const thread = { ...AccountScopeSchema.parse({ workspaceId, accountId }), chatId };
+  if (encodeGatewayThreadId(thread) !== value) throw new Error("Noncanonical gateway thread");
+  return thread;
+}
 /** Native author/media projection shared by the remote Adapter and stable-key mapping. */
 export class GatewayChatMapping implements
   Pick<
@@ -56,30 +87,13 @@ export class GatewayChatMapping implements
   }
   encodeThreadId(value: GatewayThread): string
   {
-    const scope = AccountScopeSchema.parse({ workspaceId: value.workspaceId, accountId: value.accountId });
-    this.assertScope(scope);
-    return `whatsapp-gateway:${
-      Buffer.from(JSON.stringify([scope.workspaceId, scope.accountId, value.chatId])).toString("base64url")
-    }`;
+    this.assertScope(value);
+    return encodeGatewayThreadId(value);
   }
   decodeThreadId(value: string): GatewayThread
   {
-    if (!value.startsWith("whatsapp-gateway:")) throw new Error("Invalid gateway thread");
-    const parsed: unknown = JSON.parse(Buffer.from(value.slice(17), "base64url").toString());
-    if (
-      !Array.isArray(parsed) || parsed.length !== 3
-      || parsed.some(item => typeof item !== "string" || item.length === 0)
-    ) throw new Error("Invalid gateway thread");
-    const workspaceId: unknown = parsed[0];
-    const accountId: unknown = parsed[1];
-    const chatId: unknown = parsed[2];
-    if (typeof workspaceId !== "string" || typeof accountId !== "string" || typeof chatId !== "string")
-    {
-      throw new Error("Invalid gateway thread");
-    }
-    const thread = { ...AccountScopeSchema.parse({ workspaceId, accountId }), chatId };
+    const thread = decodeGatewayThreadId(value);
     this.assertScope(thread);
-    if (this.encodeThreadId(thread) !== value) throw new Error("Noncanonical gateway thread");
     return thread;
   }
   channelIdFromThreadId(threadId: string): string

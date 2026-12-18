@@ -1,5 +1,6 @@
 import {
   type AccountScope,
+  AccountScopeSchema,
   type DeleteContent,
   type EditContent,
   GatewayCloudEventSchema,
@@ -33,7 +34,13 @@ import {
 } from "chat";
 import { randomUUID } from "node:crypto";
 import { decodeGatewayAction, postableText, projectCard, renderWhatsAppFormatted } from "./formatting.ts";
-import { GatewayChatMapping, GatewayOutcomeError, type GatewayThread } from "./mapping.ts";
+import {
+  decodeGatewayThreadId,
+  encodeGatewayThreadId,
+  GatewayChatMapping,
+  GatewayOutcomeError,
+  type GatewayThread,
+} from "./mapping.ts";
 import { GatewayRemoteClient } from "./remote-client.ts";
 /**
  * Another handler owns this event right now. The delivery stays pending, unacknowledged, and is retried: the owner
@@ -47,40 +54,91 @@ export class GatewayEventBusyError extends Error
     this.name = "GatewayEventBusyError";
   }
 }
-export interface GatewayAdapterConfiguration extends AccountScope
+/** Intake bounds shared by the single-account and workspace forms of the Adapter. */
+export interface GatewayAdapterIntake
 {
-  readonly client: GatewayRemoteClient;
-  readonly nativeJid: string;
   readonly userName?: string;
   readonly webhookSecret?: string;
   readonly maximumWebhookBytes?: number;
   readonly webhookBodyTimeoutMs?: number;
   readonly completedEventRetentionMs?: number;
 }
+/** The client and native identity of one account the Adapter serves. */
+export interface GatewayAccountBinding
+{
+  readonly client: GatewayRemoteClient;
+  readonly nativeJid: string;
+}
+/** One account: the Adapter owns its client and closes it on disconnect. */
+export interface GatewayAdapterConfiguration extends AccountScope, GatewayAccountBinding, GatewayAdapterIntake
+{}
+/**
+ * Every registered account of one workspace. Each thread, observation, attachment and event names its account; the
+ * binding of that account serves it, and an account without one is refused. The bindings' clients stay with their
+ * owner: disconnect does not close them.
+ */
+export interface GatewayWorkspaceAdapterConfiguration extends GatewayAdapterIntake
+{
+  readonly workspaceId: string;
+  readonly accounts: (accountId: string) => GatewayAccountBinding | undefined;
+}
+/** A served account resolved from its binding. */
+interface GatewayServedAccount extends GatewayAccountBinding
+{
+  readonly scope: AccountScope;
+  readonly mapping: GatewayChatMapping;
+}
 export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObservedMessage>
 {
   readonly name = "whatsapp-gateway";
   readonly userName: string;
-  readonly botUserId: string;
+  /** The native identity of a single-account Adapter; a workspace Adapter has one per account. */
+  readonly botUserId: string | undefined;
   readonly lockScope = "channel" as const;
-  private readonly mapping: GatewayChatMapping;
+  private readonly workspaceId: string;
+  private readonly accounts: (accountId: string) => GatewayAccountBinding | undefined;
+  private readonly singleAccountId: string | undefined;
+  private readonly ownedClient: GatewayRemoteClient | undefined;
   private chat: ChatInstance | undefined;
   private closed = false;
   private readonly active = new Set<Promise<void>>();
-  constructor(private readonly configuration: GatewayAdapterConfiguration)
+  constructor(
+    private readonly configuration: GatewayAdapterConfiguration | GatewayWorkspaceAdapterConfiguration,
+  )
   {
-    this.mapping = new GatewayChatMapping(
-      { workspaceId: configuration.workspaceId, accountId: configuration.accountId },
-      configuration.nativeJid,
-      configuration.client,
-    );
-    if (
-      configuration.client.scope.workspaceId !== this.mapping.scope.workspaceId
-      || configuration.client.scope.accountId !== this.mapping.scope.accountId
-    ) throw new Error("Adapter client scope mismatch");
+    if ("accounts" in configuration)
+    {
+      this.workspaceId = AccountScopeSchema.shape.workspaceId.parse(configuration.workspaceId);
+      this.accounts = configuration.accounts;
+      this.singleAccountId = undefined;
+      this.ownedClient = undefined;
+      this.botUserId = undefined;
+    }
+    else
+    {
+      const scope = AccountScopeSchema.parse({
+        workspaceId: configuration.workspaceId,
+        accountId: configuration.accountId,
+      });
+      if (
+        configuration.client.scope.workspaceId !== scope.workspaceId
+        || configuration.client.scope.accountId !== scope.accountId
+      ) throw new Error("Adapter client scope mismatch");
+      if (!configuration.nativeJid)
+      {
+        throw new Error("Adapter requires its authoritative native account identity");
+      }
+      const binding: GatewayAccountBinding = {
+        client: configuration.client,
+        nativeJid: configuration.nativeJid,
+      };
+      this.workspaceId = scope.workspaceId;
+      this.accounts = (accountId) => accountId === scope.accountId ? binding : undefined;
+      this.singleAccountId = scope.accountId;
+      this.ownedClient = configuration.client;
+      this.botUserId = configuration.nativeJid;
+    }
     this.userName = configuration.userName ?? "whatsapp-agent";
-    this.botUserId = configuration.nativeJid;
-    if (!this.botUserId) throw new Error("Adapter requires its authoritative native account identity");
     if (
       configuration.webhookSecret !== undefined
       && (configuration.webhookSecret.length < 32 || configuration.webhookSecret.length > 4096)
@@ -100,27 +158,75 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
       || !Number.isSafeInteger(retention) || retention < 1
     ) throw new Error("Invalid adapter intake bounds");
   }
+  /** The served account of this workspace, or an explicit refusal; never another account in its place. */
+  private account(accountId: string): GatewayServedAccount
+  {
+    const scope = AccountScopeSchema.parse({ workspaceId: this.workspaceId, accountId });
+    const binding = this.accounts(scope.accountId);
+    if (binding === undefined)
+    {
+      throw new Error(
+        `Gateway account scope mismatch: ${scope.accountId} is not a registered account of this workspace`,
+      );
+    }
+    if (
+      binding.client.scope.workspaceId !== scope.workspaceId
+      || binding.client.scope.accountId !== scope.accountId
+    ) throw new Error("Adapter client scope mismatch");
+    if (!binding.nativeJid) throw new Error("Adapter requires its authoritative native account identity");
+    return {
+      scope,
+      client: binding.client,
+      nativeJid: binding.nativeJid,
+      mapping: new GatewayChatMapping(scope, binding.nativeJid, binding.client),
+    };
+  }
+  private registered(accountId: string): boolean
+  {
+    const scope = AccountScopeSchema.safeParse({ workspaceId: this.workspaceId, accountId });
+    return scope.success && this.accounts(scope.data.accountId) !== undefined;
+  }
+  private threadAccount(
+    threadId: string,
+  ): { readonly thread: GatewayThread; readonly account: GatewayServedAccount }
+  {
+    const thread = decodeGatewayThreadId(threadId);
+    if (thread.workspaceId !== this.workspaceId) throw new Error("Gateway thread scope mismatch");
+    return { thread, account: this.account(thread.accountId) };
+  }
   async initialize(chat: ChatInstance): Promise<void>
   {
     if (this.closed) throw new Error("Adapter is closed");
     if (this.chat && this.chat !== chat) throw new Error("Adapter is already initialized");
     this.chat = chat;
   }
+  /**
+   * A workspace Adapter's scope is the workspace alone. That is safe because every thread id names its account, and
+   * intake runs with `deduplicate: false` under per-account event keys. Enabling Chat's message deduplication would
+   * merge two accounts' copies of one group message: its key is `[name, scope, "dedupe:whatsapp-gateway:" + id]`,
+   * with no account.
+   */
   getConcurrencyScope(): string
   {
-    return `${this.mapping.scope.workspaceId}:${this.mapping.scope.accountId}`;
+    return this.singleAccountId === undefined
+      ? this.workspaceId
+      : `${this.workspaceId}:${this.singleAccountId}`;
   }
   encodeThreadId(value: GatewayThread): string
   {
-    return this.mapping.encodeThreadId(value);
+    const scope = AccountScopeSchema.parse({ workspaceId: value.workspaceId, accountId: value.accountId });
+    if (scope.workspaceId !== this.workspaceId) throw new Error("Gateway thread scope mismatch");
+    this.account(scope.accountId);
+    return encodeGatewayThreadId(value);
   }
   decodeThreadId(value: string): GatewayThread
   {
-    return this.mapping.decodeThreadId(value);
+    return this.threadAccount(value).thread;
   }
   channelIdFromThreadId(value: string): string
   {
-    return this.mapping.channelIdFromThreadId(value);
+    this.decodeThreadId(value);
+    return value;
   }
   isDM(threadId: string): boolean
   {
@@ -129,26 +235,26 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
   async openDM(address: string): Promise<string>
   {
     if (address.endsWith("@g.us")) throw new Error("A group is not a direct message");
-    if (address.endsWith("@lid")) return this.encodeThreadId({ ...this.mapping.scope, chatId: address });
-    const registration = await this.configuration.client.lookupContactAddress(
-      this.mapping.scope.accountId,
-      address,
-    );
+    if (this.singleAccountId === undefined)
+    {
+      throw new Error("A workspace Adapter opens a direct message only on a thread that names its account");
+    }
+    const account = this.account(this.singleAccountId);
+    if (address.endsWith("@lid")) return this.encodeThreadId({ ...account.scope, chatId: address });
+    const registration = await account.client.lookupContactAddress(account.scope.accountId, address);
     if (registration.status !== "REGISTERED")
     {
       throw new Error(`Contact registration is ${registration.status}`);
     }
-    return this.encodeThreadId({ ...this.mapping.scope, chatId: registration.resolvedAddress });
+    return this.encodeThreadId({ ...account.scope, chatId: registration.resolvedAddress });
   }
   parseMessage(input: GatewayObservedMessage): Message<GatewayObservedMessage>
   {
     const observation = GatewayObservedMessageSchema.parse(input);
-    if (
-      observation.workspaceId !== this.mapping.scope.workspaceId
-      || observation.accountId !== this.mapping.scope.accountId
-    ) throw new Error("Message observation scope mismatch");
+    if (observation.workspaceId !== this.workspaceId) throw new Error("Message observation scope mismatch");
+    const account = this.account(observation.accountId);
     const raw = observation.message;
-    const parsed = this.mapping.parseMessage(raw);
+    const parsed = account.mapping.parseMessage(raw);
     const stored = materializedMessageMediaParts(raw).map(part =>
     {
       const reference = part.media;
@@ -163,8 +269,8 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
         mimeType: reference.contentType,
         size: reference.byteSize,
         ...(reference.fileName ? { name: reference.fileName } : {}),
-        fetchMetadata: { ...this.mapping.scope, storageReference: JSON.stringify(reference) },
-        fetchData: async () => Buffer.from(await this.configuration.client.readStoredMedia(reference)),
+        fetchMetadata: { ...account.scope, storageReference: JSON.stringify(reference) },
+        fetchData: async () => Buffer.from(await account.client.readStoredMedia(reference)),
       };
       return attachment;
     });
@@ -190,15 +296,16 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
   }
   async startTyping(threadId: string): Promise<void>
   {
-    await this.mapping.startTyping(threadId);
+    await this.threadAccount(threadId).account.mapping.startTyping(threadId);
   }
   async endTyping(threadId: string): Promise<void>
   {
-    await this.mapping.endTyping(threadId);
+    await this.threadAccount(threadId).account.mapping.endTyping(threadId);
   }
   async fetchMessages(threadId: string, options?: FetchOptions): Promise<FetchResult<GatewayObservedMessage>>
   {
-    const page = await this.configuration.client.history(this.decodeThreadId(threadId).chatId, options);
+    const { thread, account } = this.threadAccount(threadId);
+    const page = await account.client.history(thread.chatId, options);
     return {
       messages: page.messages.map(value => this.parseMessage(value)),
       ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
@@ -206,17 +313,18 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
   }
   async fetchMessage(threadId: string, messageId: string): Promise<Message<GatewayObservedMessage> | null>
   {
-    const value = await this.configuration.client.message(this.decodeThreadId(threadId).chatId, messageId);
+    const { thread, account } = this.threadAccount(threadId);
+    const value = await account.client.message(thread.chatId, messageId);
     return value && !value.deleted ? this.parseMessage(value) : null;
   }
   async fetchThread(threadId: string): Promise<ThreadInfo>
   {
-    const thread = this.decodeThreadId(threadId);
+    const { thread, account } = this.threadAccount(threadId);
     return {
       id: threadId,
       channelId: threadId,
       isDM: this.isDM(threadId),
-      metadata: { ...this.mapping.scope, chatAddress: thread.chatId, historyCoverage: "GATEWAY_OBSERVED" },
+      metadata: { ...account.scope, chatAddress: thread.chatId, historyCoverage: "GATEWAY_OBSERVED" },
     };
   }
   rehydrateAttachment(attachment: Attachment): Attachment
@@ -224,18 +332,26 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
     const metadata = attachment.fetchMetadata;
     if (metadata?.["storageReference"])
     {
-      if (
-        metadata["workspaceId"] !== this.mapping.scope.workspaceId
-        || metadata["accountId"] !== this.mapping.scope.accountId
-      ) throw new Error("Attachment scope mismatch");
+      const accountId = metadata["accountId"];
+      if (metadata["workspaceId"] !== this.workspaceId || accountId === undefined)
+      {
+        throw new Error("Attachment scope mismatch");
+      }
+      const account = this.account(accountId);
       const reference: unknown = JSON.parse(metadata["storageReference"]);
       return {
         ...attachment,
         fetchData: async () =>
-          Buffer.from(await this.configuration.client.readStoredMedia(parseMediaReference(reference))),
+          Buffer.from(await account.client.readStoredMedia(parseMediaReference(reference))),
       };
     }
-    return this.mapping.rehydrateAttachment(attachment);
+    if (!metadata) throw new Error("Media fetch identity unavailable");
+    const accountId = metadata["accountId"];
+    if (metadata["workspaceId"] !== this.workspaceId || accountId === undefined)
+    {
+      throw new Error("Media fetch scope mismatch");
+    }
+    return this.account(accountId).mapping.rehydrateAttachment(attachment);
   }
   async postMessage(
     threadId: string,
@@ -251,11 +367,11 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
     quotedMessage?: MessageReference,
   ): Promise<RawMessage<GatewayObservedMessage>>
   {
-    const chatAddress = this.decodeThreadId(threadId).chatId;
+    const { thread, account } = this.threadAccount(threadId);
     const base = {
       channel: "WHATSAPP" as const,
-      senderAddress: this.botUserId,
-      recipientAddress: chatAddress,
+      senderAddress: account.nativeJid,
+      recipientAddress: thread.chatId,
       idempotencyKey: key,
       ...(quotedMessage ? { quotedMessage } : {}),
     };
@@ -275,7 +391,7 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
           ? new Uint8Array(await file.data.arrayBuffer())
           : new Uint8Array(file.data);
         media.push(
-          await this.configuration.client.upload(
+          await account.client.upload(
             bytes,
             file.mimeType ?? "application/octet-stream",
             file.filename,
@@ -292,7 +408,7 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
         }
         const bytes = await attachment.fetchData();
         media.push(
-          await this.configuration.client.upload(
+          await account.client.upload(
             new Uint8Array(bytes),
             attachment.mimeType ?? "application/octet-stream",
             attachment.name,
@@ -331,7 +447,7 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
     else
     {
       const card = projectCard(message);
-      const image = card.imageUrl ? await this.uploadCardImage(card.imageUrl) : undefined;
+      const image = card.imageUrl ? await this.uploadCardImage(account.client, card.imageUrl) : undefined;
       outbound = OutboundMessageSchema.parse({
         ...base,
         contentKind: image ? "CARD" : "BUTTONS",
@@ -342,7 +458,7 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
     }
     return this.postGatewayWithKey(threadId, outbound);
   }
-  private async uploadCardImage(value: string): Promise<MediaReference>
+  private async uploadCardImage(client: GatewayRemoteClient, value: string): Promise<MediaReference>
   {
     const url = new URL(value);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
@@ -373,7 +489,7 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
         if (size > maximum) throw new Error("Card image exceeds the byte limit");
         chunks.push(chunk.value);
       }
-      return this.configuration.client.upload(Buffer.concat(chunks, size), "image/jpeg");
+      return client.upload(Buffer.concat(chunks, size), "image/jpeg");
     }
     finally
     {
@@ -384,12 +500,12 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
   async executeWithKey(threadId: string, input: OutboundMessage): Promise<OperationResult>
   {
     const message = OutboundMessageSchema.parse(input);
-    const thread = this.decodeThreadId(threadId);
-    if (message.recipientAddress !== thread.chatId || message.senderAddress !== this.botUserId)
+    const { thread, account } = this.threadAccount(threadId);
+    if (message.recipientAddress !== thread.chatId || message.senderAddress !== account.nativeJid)
     {
       throw new Error("Outbound message correlation mismatch");
     }
-    return this.configuration.client.send(this.mapping.scope.accountId, message);
+    return account.client.send(account.scope.accountId, message);
   }
   async postGatewayWithKey(
     threadId: string,
@@ -397,8 +513,8 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
   ): Promise<RawMessage<GatewayObservedMessage>>
   {
     const message = OutboundMessageSchema.parse(input);
-    const thread = this.decodeThreadId(threadId);
-    if (message.recipientAddress !== thread.chatId || message.senderAddress !== this.botUserId)
+    const { thread, account } = this.threadAccount(threadId);
+    if (message.recipientAddress !== thread.chatId || message.senderAddress !== account.nativeJid)
     {
       throw new Error("Outbound message correlation mismatch");
     }
@@ -410,7 +526,7 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
     if (operation.state !== "ACCEPTED") throw new GatewayOutcomeError(operation);
     const id = operation.nativeIds[0];
     if (!id) throw new Error("Accepted message has no native identity");
-    const observation = await this.configuration.client.message(thread.chatId, id);
+    const observation = await account.client.message(thread.chatId, id);
     if (!observation)
     {
       throw new Error("Accepted message snapshot is unavailable; preserve its original operation key");
@@ -419,8 +535,8 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
   }
   private async target(threadId: string, messageId: string): Promise<MessageTarget>
   {
-    const thread = this.decodeThreadId(threadId);
-    const message = await this.configuration.client.message(thread.chatId, messageId);
+    const { thread, account } = this.threadAccount(threadId);
+    const message = await account.client.message(thread.chatId, messageId);
     if (!message) throw new Error("Message target is not in observed history");
     return {
       channelMessageId: messageId,
@@ -438,12 +554,12 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
   }
   private async action(threadId: string, content: GatewayActionContent): Promise<void>
   {
-    const thread = this.decodeThreadId(threadId);
-    const result = await this.configuration.client.send(
-      this.mapping.scope.accountId,
+    const { thread, account } = this.threadAccount(threadId);
+    const result = await account.client.send(
+      account.scope.accountId,
       OutboundMessageSchema.parse({
         channel: "WHATSAPP",
-        senderAddress: this.botUserId,
+        senderAddress: account.nativeJid,
         recipientAddress: thread.chatId,
         idempotencyKey: randomUUID(),
         ...content,
@@ -464,10 +580,11 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
         && (("files" in message && message.files?.length)
           || ("attachments" in message && message.attachments?.length)))
     ) throw new Error("Only text edits are qualified");
+    const { account } = this.threadAccount(threadId);
     const target = await this.target(threadId, messageId);
-    if (target.senderAddress !== this.botUserId) throw new Error("Cannot edit another sender's message");
+    if (target.senderAddress !== account.nativeJid) throw new Error("Cannot edit another sender's message");
     await this.action(threadId, { contentKind: "EDIT", target, text });
-    const edited = await this.configuration.client.message(target.chatAddress, messageId);
+    const edited = await account.client.message(target.chatAddress, messageId);
     if (!edited) throw new Error("Edited message snapshot unavailable");
     return { id: messageId, threadId, raw: edited };
   }
@@ -531,9 +648,10 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
     const parsed = GatewayCloudEventSchema.safeParse(input);
     if (!parsed.success || parsed.data.id !== eventId) return new Response(null, { status: 400 });
     const event = parsed.data;
-    if (
-      event.workspaceid !== this.mapping.scope.workspaceId || event.accountid !== this.mapping.scope.accountId
-    ) return new Response(null, { status: 403 });
+    if (event.workspaceid !== this.workspaceId || !this.registered(event.accountid))
+    {
+      return new Response(null, { status: 403 });
+    }
     try
     {
       await this.processGatewayEvent(event, options);
@@ -548,11 +666,10 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
   {
     if (this.closed || !this.chat) throw new Error("Adapter is not initialized or is closed");
     const event = GatewayCloudEventSchema.parse(input);
-    if (
-      event.workspaceid !== this.mapping.scope.workspaceId || event.accountid !== this.mapping.scope.accountId
-    ) throw new Error("Event account scope mismatch");
+    if (event.workspaceid !== this.workspaceId) throw new Error("Event account scope mismatch");
+    const account = this.account(event.accountid);
     if (event.type !== "com.digows.whatsapp.message.received.v1") return;
-    const task = this.processReceived(event.id, event.data.message, options);
+    const task = this.processReceived(event.id, account, event.data.message, options);
     this.active.add(task);
     try
     {
@@ -563,17 +680,24 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
       this.active.delete(task);
     }
   }
-  private async processReceived(eventId: string, raw: InboundMessage, options?: WebhookOptions): Promise<void>
+  private async processReceived(
+    eventId: string,
+    account: GatewayServedAccount,
+    raw: InboundMessage,
+    options?: WebhookOptions,
+  ): Promise<void>
   {
     const chat = this.chat;
     if (!chat) throw new Error("Adapter is not initialized");
     const state = chat.getState();
-    const threadId = this.encodeThreadId({ ...this.mapping.scope, chatId: raw.chatAddress });
-    const completedKey = `${this.getConcurrencyScope()}:gateway-completed:${eventId}`;
+    const threadId = encodeGatewayThreadId({ ...account.scope, chatId: raw.chatAddress });
+    // The event keys of each account keep their single-account form: `<workspace>:<account>`.
+    const intakeScope = `${account.scope.workspaceId}:${account.scope.accountId}`;
+    const completedKey = `${intakeScope}:gateway-completed:${eventId}`;
     if (await state.get(completedKey)) return;
     // One owner per event, not per chat: the messages of one chat are handled concurrently, and the consumer
     // decides how a newer message supersedes an earlier run.
-    const lock = await state.acquireLock(`${this.getConcurrencyScope()}:gateway-intake:${eventId}`, 30000);
+    const lock = await state.acquireLock(`${intakeScope}:gateway-intake:${eventId}`, 30000);
     if (!lock) throw new GatewayEventBusyError(eventId);
     let lost = false;
     let renewal: Promise<void> = Promise.resolve();
@@ -593,8 +717,8 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
       if (await state.get(completedKey)) return;
       const webhookOptions: WebhookOptions = { ...options, deduplicate: false, propagateHandlerErrors: true };
       const observation: GatewayObservedMessage = {
-        workspaceId: this.mapping.scope.workspaceId,
-        accountId: this.mapping.scope.accountId,
+        workspaceId: account.scope.workspaceId,
+        accountId: account.scope.accountId,
         direction: "INBOUND",
         message: raw,
         observedAt: new Date().toISOString(),
@@ -644,7 +768,7 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
       else if (raw.contentKind === "EDIT")
       {
         const { target, ...content } = raw;
-        const retained = await this.configuration.client.message(target.chatAddress, target.channelMessageId);
+        const retained = await account.client.message(target.chatAddress, target.channelMessageId);
         const edited = this.parseMessage({
           ...observation,
           direction: retained?.message.senderAddress === target.senderAddress
@@ -679,7 +803,7 @@ export class WhatsAppGatewayAdapter implements Adapter<GatewayThread, GatewayObs
   {
     this.closed = true;
     await Promise.allSettled([...this.active]);
-    await this.configuration.client.close();
+    await this.ownedClient?.close();
   }
 }
 type GatewayActionContent = EditContent | DeleteContent | ReactionContent;

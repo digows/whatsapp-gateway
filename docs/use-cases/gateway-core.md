@@ -571,7 +571,18 @@ application instance. Do not share that result group between independent clients
 they have independent outstanding-request maps. Redis failure is explicit; reopen
 the client to reconnect and inspect/retry original operation keys.
 
-Thread IDs encode workspace, account and native chat. Raw SDK messages retain the
+One Adapter serves either one account or every registered account of one workspace.
+The single-account Adapter is constructed with its workspace, account, client and
+native JID, and owns that client. The workspace Adapter is constructed with its
+workspace and an `accounts` resolver that returns each account's own client and
+native JID. Every thread, observation, attachment and event names its account; the
+Adapter serves it with that account's client and identity, and refuses an account the
+resolver does not return, with no fallback to another account. Clients stay one per
+account, so streams and gateway bindings are unchanged. The resolver's clients stay
+with their owner: disconnect does not close them. The Adapter's `name` and thread IDs
+are the same in both forms, so one Chat has one gateway Adapter for the workspace.
+
+Thread IDs encode workspace, account and native chat, in the same bytes since 4.3.0. Raw SDK messages retain the
 owning `GatewayObservedMessage`, including direction, timestamp provenance and
 edited/deleted state. A native sender equal to the configured receiving account is
 `author.isMe: true` in intake and history, including handset messages in peer chats
@@ -622,7 +633,8 @@ the marker can replay it; external application effects are not fenced by this
 lock. The qualified SDK dispatch profile is `concurrency:"concurrent"`, also the
 released Mastra default. Queued/debounced/burst dispatch is not qualified for this
 inline completion/ACK contract. `waitUntil` does not cause an early successful ACK.
-Disconnect stops intake and waits for active handlers before closing its client.
+Disconnect stops intake and waits for active handlers before closing its client;
+a workspace Adapter closes no client.
 
 The reproducible generic composition is
 `packages/chat-adapter/examples/mastra.ts`, exercised against released

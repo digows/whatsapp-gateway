@@ -243,9 +243,9 @@ and run `pnpm release:check`. After review, push the accepted main commit and cr
 on that exact commit:
 
 ```sh
-git tag -a v4.3.0 <accepted-commit> -m 'WhatsApp Gateway 4.3.0'
+git tag -a v4.4.0 <accepted-commit> -m 'WhatsApp Gateway 4.4.0'
 git push origin main
-git push origin v4.3.0
+git push origin v4.4.0
 ```
 
 The tag workflow rejects mismatched versions, lightweight tags and commits outside main. It runs
@@ -455,7 +455,9 @@ are controlled at their outer boundaries; framework, transport and persistence a
 
 Use `GatewayHttpClient` or `GatewayRedisClient` with `GatewayRemoteClient`, then construct
 `WhatsAppGatewayAdapter` with the same workspace/account and the authoritative native account JID.
-Pass it to Chat or native Mastra channels. Select Chat `concurrency:"concurrent"` for the qualified
+To serve several accounts of one workspace through one Adapter, construct it with the `workspaceId`
+and an `accounts` resolver that returns each registered account's client and native JID; an account
+it does not resolve is refused. Pass it to Chat or native Mastra channels. Select Chat `concurrency:"concurrent"` for the qualified
 handler-completion/ACK profile. Verify signed webhooks with the configured account secret, or pass
 `adapter.processGatewayEvent` to `GatewayRedisEvents.consumeOnce`. Use distinct application-owned
 Redis consumer groups, keep the worker running and retain shared Chat state for restart deduplication.
@@ -470,12 +472,12 @@ These limits are documented in the [owning use case](docs/use-cases/gateway-core
 
 ### Install the consumer packages
 
-Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.3.0:
+Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.4.0:
 
 ```sh
-gh release download v4.3.0 --repo digows/whatsapp-gateway \
-  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.3.0
-cd gateway-4.3.0
+gh release download v4.4.0 --repo digows/whatsapp-gateway \
+  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.4.0
+cd gateway-4.4.0
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -496,8 +498,8 @@ release checksums above, install the immutable versioned URLs:
 
 ```sh
 pnpm add \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.3.0/digows-whatsapp-gateway-contracts-4.3.0.tgz \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.3.0/digows-chat-adapter-whatsapp-gateway-4.3.0.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.4.0/digows-whatsapp-gateway-contracts-4.4.0.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.4.0/digows-chat-adapter-whatsapp-gateway-4.4.0.tgz \
   chat@4.45.0
 ```
 
