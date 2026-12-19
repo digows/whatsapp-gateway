@@ -10,6 +10,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createClient } from "redis";
+import { GatewayHttpClient, GatewayHttpStatusError } from "../../packages/chat-adapter/src/index.ts";
 import { GatewayCommandIngress } from "../src/application/command-ingress.ts";
 import { GatewayFleetParticipant } from "../src/application/fleet-participant.ts";
 import { Gateway } from "../src/application/gateway.ts";
@@ -76,6 +77,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
     ]);
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
     const registration = { apiVersion: "1", workspaceId, accountId, expectedAddress: "551199998888" };
+    const clients: GatewayHttpClient[] = [];
     try
     {
       await http.start();
@@ -101,17 +103,37 @@ for (const engine of ["sqlite", "postgresql"] as const)
       );
       assert.equal((await store.account(accountId)).expectedAddress, "551199998888");
 
+      // The HTTP client calls the same routes: registration, then the desired state.
+      const client = new GatewayHttpClient({ url: base, token });
+      clients.push(client);
+      const scope = { workspaceId, accountId };
+      assert.equal((await client.registerAccount(scope, "551199998888")).expectedAddress, "551199998888");
+      await assert.rejects(
+        client.registerAccount(scope, "551188887777"),
+        error => error instanceof GatewayHttpStatusError && error.status === 409,
+      );
+      const initial = await client.desired(scope);
+      assert.equal(initial.revision, 0);
+      assert.equal(initial.enabled, false);
+
       // Registration alone starts nothing; enabling it is the desired-state change the fleet acts on.
       await participant.tick();
       assert.equal(sockets.length, 0);
       const groupsUrl = `${accountUrl}/groups`;
       assert.equal((await fetch(groupsUrl, { headers })).status, 503);
-      const enabled = await fetch(`${accountUrl}/desired`, {
-        method: "PUT",
-        headers,
-        body: JSON.stringify({ apiVersion: "1", workspaceId, accountId, expectedRevision: 0, enabled: true }),
+      const enabled = await client.setDesired({
+        apiVersion: "1",
+        ...scope,
+        expectedRevision: 0,
+        enabled: true,
       });
-      assert.equal(enabled.status, 200);
+      assert.equal(enabled.revision, 1);
+      assert.equal(enabled.enabled, true);
+      assert.equal((await client.desired(scope)).revision, 1);
+      await assert.rejects(
+        client.setDesired({ apiVersion: "1", ...scope, expectedRevision: 0, enabled: false }),
+        error => error instanceof GatewayHttpStatusError && error.status === 409,
+      );
       await participant.tick();
       assert.equal(sockets.length, 1);
       assert.equal((await store.account(accountId)).state, "CONNECTED");
@@ -130,6 +152,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
     }
     finally
     {
+      for (const client of clients) await client.close();
       await http.close();
       await participant.close();
       await gateway.close();

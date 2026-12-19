@@ -1,8 +1,15 @@
 import {
   type Account,
+  type AccountRegistrationRequest,
+  AccountRegistrationRequestSchema,
   type AccountScope,
   AccountScopeSchema,
   type ContactRegistration,
+  type DesiredAccount,
+  type DesiredAccountRequest,
+  DesiredAccountRequestSchema,
+  DesiredAccountSchema,
+  GatewayAccountResultSchema,
   type GatewayCommandResponse,
   GatewayCommandResultSchema,
   GatewayCommandSchema,
@@ -36,6 +43,17 @@ export interface GatewayRemoteWire
 {
   request(request: GatewayRemoteRequest): Promise<GatewayRemoteResponse>;
   close(): Promise<void>;
+}
+/** A JSON body the HTTP client sends: a remote request, an account registration or a desired-state change. */
+export type GatewayHttpBody = GatewayRemoteRequest | AccountRegistrationRequest | DesiredAccountRequest;
+/** A gateway HTTP response that was not successful; `status` tells a conflict (409) from other failures. */
+export class GatewayHttpStatusError extends Error
+{
+  constructor(readonly status: number)
+  {
+    super(`Gateway HTTP status ${status}`);
+    this.name = "GatewayHttpStatusError";
+  }
 }
 export class GatewayRemoteRequestError extends Error
 {
@@ -129,10 +147,58 @@ export class GatewayHttpClient implements GatewayRemoteWire
       );
     }
   }
-  private async fetchJson(path: string, signal: AbortSignal, body?: GatewayRemoteRequest): Promise<unknown>
+  /**
+   * Registers the account at runtime to pair only with `expectedAddress`, the number as WhatsApp resolves it.
+   * Repeating it with the same number returns the account; another number fails with a 409 status.
+   */
+  async registerAccount(scope: AccountScope, expectedAddress: string): Promise<Account>
+  {
+    const request = AccountRegistrationRequestSchema.parse({ ...scope, apiVersion: "1", expectedAddress });
+    const value = await this.fetchJson(this.accountPath(request), this.timeoutSignal(), request, "PUT");
+    const { apiVersion: _apiVersion, ...account } = GatewayAccountResultSchema.parse(value);
+    assertScope(request, account);
+    return account;
+  }
+  /** The account's recorded desired state and revision; a fleet store is required on the gateway. */
+  async desired(scope: AccountScope): Promise<DesiredAccount>
+  {
+    const validated = AccountScopeSchema.parse(scope);
+    const desired = DesiredAccountSchema.parse(
+      await this.fetchJson(`${this.accountPath(validated)}/desired`, this.timeoutSignal()),
+    );
+    assertScope(validated, desired);
+    return desired;
+  }
+  /**
+   * Records a new desired revision when `expectedRevision` is the current one; a stale revision fails with a 409
+   * status. Enabling authorizes a fresh pairing attempt.
+   */
+  async setDesired(input: DesiredAccountRequest): Promise<DesiredAccount>
+  {
+    const request = DesiredAccountRequestSchema.parse(input);
+    const desired = DesiredAccountSchema.parse(
+      await this.fetchJson(`${this.accountPath(request)}/desired`, this.timeoutSignal(), request, "PUT"),
+    );
+    assertScope(request, desired);
+    return desired;
+  }
+  private accountPath(scope: AccountScope): string
+  {
+    return `/v1/accounts/${encodeURIComponent(scope.workspaceId)}/${encodeURIComponent(scope.accountId)}`;
+  }
+  private timeoutSignal(): AbortSignal
+  {
+    return AbortSignal.any([this.controller.signal, AbortSignal.timeout(this.timeoutMs)]);
+  }
+  private async fetchJson(
+    path: string,
+    signal: AbortSignal,
+    body?: GatewayHttpBody,
+    method: "GET" | "POST" | "PUT" = body ? "POST" : "GET",
+  ): Promise<unknown>
   {
     const response = await fetch(this.url + path, {
-      method: body ? "POST" : "GET",
+      method,
       signal,
       redirect: "error",
       headers: {
@@ -144,7 +210,7 @@ export class GatewayHttpClient implements GatewayRemoteWire
     if (!response.ok)
     {
       await response.body?.cancel();
-      throw new Error(`Gateway HTTP status ${response.status}`);
+      throw new GatewayHttpStatusError(response.status);
     }
     return response.json();
   }
@@ -221,6 +287,13 @@ export class GatewayHttpClient implements GatewayRemoteWire
   async close(): Promise<void>
   {
     this.controller.abort();
+  }
+}
+function assertScope(expected: AccountScope, actual: AccountScope): void
+{
+  if (actual.workspaceId !== expected.workspaceId || actual.accountId !== expected.accountId)
+  {
+    throw new Error("Gateway response scope differs from the request");
   }
 }
 export function assertCorrelation(
