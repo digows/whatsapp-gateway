@@ -19,6 +19,10 @@ export class NativeSocketFixture
   /** The subject each group's metadata carries; a group not listed fails like an unknown group. */
   readonly groupSubjects = new Map<string, string>();
   readonly groupQueries: string[] = [];
+  /** The numbers a pairing code was requested for, and the code each request returns. */
+  readonly pairingCodeRequests: string[] = [];
+  pairingCode = "K7QX2M9P";
+  loggedOut = false;
   closed = false;
   readonly socket: WASocket;
   constructor(configuration: SocketConfiguration)
@@ -58,6 +62,25 @@ export class NativeSocketFixture
         if (subject === undefined) throw new Error("item-not-found");
         return { id: jid, subject, participants: [] };
       },
+      groupFetchAllParticipating: async () =>
+        Object.fromEntries(
+          [...this.groupSubjects].map(([id, subject]) => [id, { id, subject, participants: [] }]),
+        ),
+      // Like Baileys, a code request names the number in the credentials before any pairing.
+      requestPairingCode: async (phoneNumber: string) =>
+      {
+        this.pairingCodeRequests.push(phoneNumber);
+        this.authentication.creds.pairingCode = this.pairingCode;
+        this.authentication.creds.me = { id: `${phoneNumber}@s.whatsapp.net`, name: "~" };
+        this.events.emit("creds.update", {});
+        return this.pairingCode;
+      },
+      logout: async () =>
+      {
+        this.loggedOut = true;
+        this.close();
+        this.update("close", 401);
+      },
       signalRepository: { lidMapping: { getPNForLID: async () => undefined } },
       sendMessage: async (
         recipient: string,
@@ -75,8 +98,10 @@ export class NativeSocketFixture
     this.closed = true;
     this.transport.emit("close");
   }
+  /** Completes pairing the way WhatsApp's pair-success does: a signed device identity and the paired number. */
   pair(id = "100@s.whatsapp.net"): void
   {
+    this.authentication.creds.account = {};
     this.authentication.creds.me = { id };
     this.authentication.creds.registered = false;
     this.events.emit("creds.update", {});

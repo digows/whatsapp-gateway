@@ -58,7 +58,7 @@ export function createGatewayAsyncApi(prefix = "gateway:v1")
         channel: { $ref: "#/channels/commands" },
         messages: [{ $ref: "#/channels/commands/messages/command" }],
         description:
-          "XREADGROUP gateway with per-boot consumer identity. XAUTOCLAIM recovers idle pending entries. Commands XACK only after SQL intake and a durable receipt. Read-only queries execute without a session owner and XACK after their result is fsynced in local Redis AOF; replay can re-evaluate newer state. Query replies have no SQL account sequence and media bytes never enter SQL. Publisher identity comes from configured account stream binding, never message fields.",
+          "XREADGROUP gateway with per-boot consumer identity. XAUTOCLAIM recovers idle pending entries. Commands XACK only after SQL intake and a durable receipt. Read-only queries execute without a session owner and XACK after their result is fsynced in local Redis AOF; replay can re-evaluate newer state. Query replies have no SQL account sequence and media bytes never enter SQL. Publisher identity comes from configured account stream binding, never message fields. A workspace-wide binding (accountId \"*\") also consumes the streams of accounts registered after it connected.",
       },
       sendResult: {
         action: "send",

@@ -41,6 +41,10 @@ export class SqlRedisStreamStore implements RedisStreamStore
     ).where("id", "=", accountId).returning("id").executeTakeFirst();
     if (!row) throw new Error("Stream account unavailable");
   }
+  async accountIds(): Promise<readonly string[]>
+  {
+    return (await this.store.accounts()).map(account => account.accountId);
+  }
   async register(requestedAccountId: string, streams: GatewayStreamNames): Promise<void>
   {
     const accountId = GatewayIdentifierSchema.parse(requestedAccountId);

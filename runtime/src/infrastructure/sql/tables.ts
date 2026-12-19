@@ -13,6 +13,8 @@ export interface AccountTable
   generation: Generated<number>;
   native_jid: string | null;
   qr: string | null;
+  expected_address: string | null;
+  pairing_code: string | null;
 }
 export interface AuthenticationTable
 {

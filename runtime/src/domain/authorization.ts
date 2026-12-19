@@ -41,4 +41,14 @@ export class GatewayPrincipal
     }
     return scope;
   }
+  /** Requires a grant for every account of the workspace, as a workspace-wide binding needs. */
+  authorizeWorkspace(requestedWorkspaceId: string): string
+  {
+    const workspaceId = GatewayIdentifierSchema.parse(requestedWorkspaceId);
+    if (!this.grants.some(grant => grant.workspaceId === workspaceId && grant.accountIds === "*"))
+    {
+      throw new GatewayAuthorizationError();
+    }
+    return workspaceId;
+  }
 }

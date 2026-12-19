@@ -2,6 +2,7 @@ import type {
   Account,
   ContactRegistration,
   DeliveryObservation,
+  GatewayGroupEntry,
   GroupMembershipChange,
   InboundMessage,
   OutboundMessage,
@@ -19,7 +20,8 @@ export interface PreparedWhatsAppSend
 
 export interface ConnectionEvents
 {
-  state(state: SessionState, nativeJid?: string, qr?: string): Promise<void>;
+  /** A pairing code is a credential: it is published with the account state and never logged. */
+  state(state: SessionState, nativeJid?: string, qr?: string, pairingCode?: string): Promise<void>;
   receipt(observation: DeliveryObservation): Promise<void>;
   rejected(native: string, errorName: string): Promise<void>;
   received(message: InboundMessage, native: string): Promise<void>;
@@ -31,6 +33,8 @@ export interface WhatsAppConnection
   lookupContactAddress(address: string): Promise<ContactRegistration>;
   /** The current name of a group chat the account belongs to. */
   readGroupName(chatAddress: string): Promise<string>;
+  /** Every group chat the account currently takes part in, with its current name. */
+  listGroups(): Promise<readonly GatewayGroupEntry[]>;
   prepare(message: OutboundMessage, index: number, nativeId: string): Promise<PreparedWhatsAppSend>;
   send(prepared: PreparedWhatsAppSend): Promise<WhatsAppSendReceipt | void>;
   presence(chat: string, composing: boolean): Promise<void>;

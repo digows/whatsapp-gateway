@@ -1,10 +1,12 @@
 import {
+  AccountRegistrationRequestSchema,
   type AccountScope,
   AccountScopeSchema,
   DesiredAccountRequestSchema,
   DesiredAccountSchema,
   GatewayAccountResultSchema,
   GatewayCommandSchema,
+  GatewayGroupListSchema,
   type GatewayHttpError,
   GatewayIdentifierSchema,
   GatewayMediaUploadSchema,
@@ -19,7 +21,7 @@ import { pipeline } from "node:stream/promises";
 import pino, { type Logger } from "pino";
 import { z } from "zod";
 import type { GatewayCommandIngress } from "../../application/command-ingress.ts";
-import type { GatewayQueryService } from "../../application/query-service.ts";
+import type { GatewayGroupDirectory, GatewayQueryService } from "../../application/query-service.ts";
 import { GatewayAuthorizationError, type GatewayPrincipal } from "../../domain/authorization.ts";
 import { GatewayConflictError, GatewayResourceUnavailableError } from "../../domain/errors.ts";
 import type { GatewayFleetStore } from "../../domain/fleet-store.ts";
@@ -42,7 +44,7 @@ export interface GatewayHttpWorkspace
 {
   readonly store: GatewayStore;
   readonly commands: GatewayCommandIngress;
-  readonly gateway: GatewayOperations & MediaStreamReader;
+  readonly gateway: GatewayOperations & MediaStreamReader & GatewayGroupDirectory;
   readonly fleet?: GatewayFleetStore;
   readonly queries?: GatewayQueryService;
 }
@@ -238,12 +240,13 @@ export class GatewayHttpTransport
         return;
       }
       const match =
-        /^\/v1\/accounts\/([^/]+)\/([^/]+)(?:\/(commands|operations|media|desired)(?:\/([^/]+))?)?$/.exec(
-          url.pathname,
-        );
+        /^\/v1\/accounts\/([^/]+)\/([^/]+)(?:\/(commands|operations|media|desired|groups)(?:\/([^/]+))?)?$/
+          .exec(
+            url.pathname,
+          );
       if (!match) throw new HttpFailure(404, "NOT_FOUND");
       const action = match[3];
-      if (request.method !== "GET" && !(action === "desired" && request.method === "PUT"))
+      if (request.method !== "GET" && !((action === "desired" || !action) && request.method === "PUT"))
       {
         throw new HttpFailure(405, "METHOD_NOT_ALLOWED");
       }
@@ -258,6 +261,15 @@ export class GatewayHttpTransport
       route = `/v1/accounts/:workspaceId/:accountId/${action ?? ""}`;
       if (!action)
       {
+        if (request.method === "PUT")
+        {
+          const registration = parseInput(AccountRegistrationRequestSchema, await this.readJson(request));
+          if (registration.workspaceId !== scope.workspaceId || registration.accountId !== scope.accountId)
+          {
+            throw new HttpFailure(400, "INVALID_REQUEST");
+          }
+          await workspace.store.registerAccount(scope.accountId, registration.expectedAddress);
+        }
         const account = await workspace.store.account(scope.accountId);
         assertResponseScope(account, scope);
         sendJson(response, 200, GatewayAccountResultSchema.parse({ ...account, apiVersion: "1" }));
@@ -295,6 +307,14 @@ export class GatewayHttpTransport
         else recorded = await workspace.fleet.desired(scope.accountId);
         assertResponseScope(recorded, scope);
         sendJson(response, 200, DesiredAccountSchema.parse(recorded));
+      }
+      else if (action === "groups" && !key)
+      {
+        sendJson(
+          response,
+          200,
+          GatewayGroupListSchema.parse({ groups: await workspace.gateway.groups(scope.accountId) }),
+        );
       }
       else if (action === "media" && !key)
       {

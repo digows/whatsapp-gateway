@@ -19,11 +19,21 @@ export const SessionStateSchema = z.enum([
 export type SessionState = z.infer<typeof SessionStateSchema>;
 export const OperationStateSchema = z.enum(["PENDING", "IN_FLIGHT", "ACCEPTED", "FAILED", "UNKNOWN"]);
 export type OperationState = z.infer<typeof OperationStateSchema>;
+/**
+ * The phone number an account must pair with, as WhatsApp resolves it: its JID's user part, the country code and
+ * number in digits, without a plus sign. Resolve a typed number through a registered account's contact lookup first,
+ * since WhatsApp may resolve it to another form.
+ */
+export const ExpectedAddressSchema = z.string().regex(/^[1-9][0-9]{7,14}$/u);
 export const AccountSchema = AccountScopeSchema.extend({
   state: SessionStateSchema,
   generation: z.number().int().nonnegative(),
   nativeJid: z.string().min(1).nullable(),
   qr: z.string().min(1).nullable(),
+  /** The number the account must pair with, or null for an account registered without one. */
+  expectedAddress: ExpectedAddressSchema.nullable(),
+  /** The code to type on the phone while pairing; a credential, present only while the account awaits pairing. */
+  pairingCode: z.string().min(1).nullable(),
 });
 export type Account = Readonly<z.infer<typeof AccountSchema>>;
 export const OperationResultSchema = AccountScopeSchema.extend({

@@ -2,6 +2,7 @@ import {
   type Account,
   type ContactRegistration,
   ContactRegistrationSchema,
+  type GatewayGroupEntry,
   GatewayIdentifierSchema,
   type GatewayOperations,
   materializedMessageMediaParts,
@@ -51,6 +52,8 @@ export const GatewayConfigurationSchema = z.object({
   growthFactor: z.number().positive().default(1.6),
   warmUpDays: z.number().int().positive().default(7),
   inactivityMs: z.number().int().positive().default(168 * 3600000),
+  /** How long an unpaired session waits for its QR scan or pairing code before it stops. */
+  pairingTimeoutMs: z.number().int().positive().max(600000).default(30000),
 }).strict().refine(
   value => value.maximumDelayMs >= value.minimumDelayMs,
   "Maximum send delay is below minimum",
@@ -85,18 +88,19 @@ class HostedAccount
       });
     };
     await this.connection.start(await this.store.account(this.lease.accountId), {
-      state: async (state, jid, qr) =>
+      state: async (state, jid, qr, pairingCode) =>
       {
         if (state !== "CONNECTED")
         {
           await Promise.allSettled([...this.activities.values()].map(activity => activity.stop()));
         }
-        await this.store.setState(this.lease, state, jid, qr);
+        await this.store.setState(this.lease, state, jid, qr, pairingCode);
         this.logger.info({
           event: "gateway_session_state",
           state,
           identityAvailable: Boolean(jid),
           qrAvailable: Boolean(qr),
+          pairingCodeAvailable: Boolean(pairingCode),
         });
       },
       receipt: observation => this.store.recordReceipt(this.lease, observation),
@@ -387,7 +391,8 @@ export class Gateway implements GatewayOperations
     {
       const serialized = await this.store.readAuthentication(account.accountId, "credentials", "default");
       const value: unknown = serialized === null ? null : JSON.parse(serialized);
-      if (typeof value !== "object" || value === null || !("me" in value) || !value.me) continue;
+      // Paired once WhatsApp signed the device identity; a pairing code request alone already names the number.
+      if (typeof value !== "object" || value === null || !("account" in value) || !value.account) continue;
       try
       {
         await this.start(account.accountId);
@@ -444,6 +449,12 @@ export class Gateway implements GatewayOperations
   {
     const accountId = GatewayIdentifierSchema.parse(requestedAccountId);
     return (await this.hosted(accountId)).connection.readGroupName(chatAddress);
+  }
+  /** Every group chat the account takes part in; like groupName, only its session owner answers. */
+  async groups(requestedAccountId: string): Promise<readonly GatewayGroupEntry[]>
+  {
+    const accountId = GatewayIdentifierSchema.parse(requestedAccountId);
+    return (await this.hosted(accountId)).connection.listGroups();
   }
   async operation(requestedAccountId: string, key: string): Promise<OperationResult>
   {

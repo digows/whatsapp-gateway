@@ -79,7 +79,7 @@ const tenantTables = [
   "stream_cursor",
   "message_snapshot",
 ];
-const schemaVersion = 9;
+const schemaVersion = 10;
 type SqliteDatabase = InstanceType<typeof Database>;
 
 export class GatewayStorage
@@ -228,6 +228,8 @@ export class GatewayStorage
         "generation",
         "native_jid",
         "qr",
+        "expected_address",
+        "pairing_code",
       ]).limit(0).execute();
       await this.database.selectFrom("authentication").select([
         "workspace_id",
@@ -598,6 +600,15 @@ export async function migrateGatewayStorage(input: unknown): Promise<void>
             .run(configuration.workspaceId);
         })();
       }
+      const registrationVersion: unknown = database.prepare("SELECT version FROM schema_version").get();
+      if (z.object({ version: z.literal(9) }).safeParse(registrationVersion).success)
+      {
+        const migration = await readFile(
+          new URL("../../../migrations/sqlite/009_account_registration.sql", import.meta.url),
+          "utf8",
+        );
+        database.transaction(() => database.exec(migration))();
+      }
       const row: unknown = database.prepare("SELECT version FROM schema_version").get();
       if (z.object({ version: z.literal(schemaVersion) }).safeParse(row).success === false)
       {
@@ -677,6 +688,13 @@ export async function migrateGatewayStorage(input: unknown): Promise<void>
     {
       await connection.query(
         await readFile(new URL("../../../migrations/009_workspace_storage.sql", import.meta.url), "utf8"),
+      );
+    }
+    const registrationVersion = await connection.query("SELECT version FROM gateway.schema_version");
+    if (registrationVersion.rows.length === 1 && registrationVersion.rows[0]?.version === 9)
+    {
+      await connection.query(
+        await readFile(new URL("../../../migrations/010_account_registration.sql", import.meta.url), "utf8"),
       );
     }
     const version = await connection.query("SELECT version FROM gateway.schema_version");

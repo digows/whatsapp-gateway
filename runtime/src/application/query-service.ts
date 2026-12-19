@@ -1,4 +1,5 @@
 import {
+  type GatewayGroupEntry,
   type GatewayHistoryPage,
   type GatewayMediaUploadResult,
   GatewayMediaUploadResultSchema,
@@ -28,12 +29,17 @@ export interface GatewayMediaAccess
     fileName?: string,
   ): Promise<MediaReference>;
 }
+/** The group chats an account takes part in, answered by its session owner. */
+export interface GatewayGroupDirectory
+{
+  groups(accountId: string): Promise<readonly GatewayGroupEntry[]>;
+}
 export class GatewayQueryService
 {
   readonly workspaceId: string;
   constructor(
     private readonly store: GatewayStore,
-    private readonly gateway: GatewayOperations,
+    private readonly gateway: GatewayOperations & GatewayGroupDirectory,
     private readonly history: GatewayHistoryReader,
     private readonly media?: GatewayMediaAccess,
   )
@@ -100,6 +106,9 @@ export class GatewayQueryService
       }
       case "group.get":
         result = { name: await this.gateway.groupName(request.accountId, request.chatAddress) };
+        break;
+      case "group.list":
+        result = { groups: await this.gateway.groups(request.accountId) };
         break;
     }
     return GatewayQueryResponseSchema.parse({ ...identity, result });

@@ -209,7 +209,7 @@ test("PostgreSQL peers retain sticky capacity, hand off paired ownership and can
     await firstStore.writeAuthentication(oldLease, [{
       category: "credentials",
       keyId: "default",
-      serializedValue: JSON.stringify({ me: { id: "100@s.whatsapp.net" } }),
+      serializedValue: JSON.stringify({ me: { id: "100@s.whatsapp.net" }, account: {} }),
     }]);
     await first.close();
     await second.tick();
@@ -393,7 +393,7 @@ test("SQLite automatic owner recovery finishes a failed command checkpoint witho
     await store.writeAuthentication(previous, [{
       category: "credentials",
       keyId: "default",
-      serializedValue: JSON.stringify({ me: { id: "100@s.whatsapp.net" } }),
+      serializedValue: JSON.stringify({ me: { id: "100@s.whatsapp.net" }, account: {} }),
     }]);
     const command = {
       apiVersion: "1",
@@ -518,7 +518,7 @@ test("SQLite runtime timers renew membership during a slow send and shutdown dra
     await store.writeAuthentication(lease, [{
       category: "credentials",
       keyId: "default",
-      serializedValue: JSON.stringify({ me: { id: "100@s.whatsapp.net" } }),
+      serializedValue: JSON.stringify({ me: { id: "100@s.whatsapp.net" }, account: {} }),
     }]);
     const ingress = new GatewayCommandIngress(fleetStore.commands);
     await ingress.submit(principal, {

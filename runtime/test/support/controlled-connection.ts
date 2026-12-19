@@ -1,4 +1,9 @@
-import type { Account, ContactRegistration, OutboundMessage } from "@digows/whatsapp-gateway-contracts";
+import type {
+  Account,
+  ContactRegistration,
+  GatewayGroupEntry,
+  OutboundMessage,
+} from "@digows/whatsapp-gateway-contracts";
 import type { ConnectionEvents, WhatsAppConnection } from "../../src/domain/connection.ts";
 import type { PreparedWhatsAppSend } from "../../src/domain/connection.ts";
 export class ControlledConnection implements WhatsAppConnection
@@ -35,6 +40,10 @@ export class ControlledConnection implements WhatsAppConnection
     const name = this.groupNames.get(chatAddress);
     if (name === undefined) throw new Error("WhatsApp group is unknown");
     return name;
+  }
+  async listGroups(): Promise<readonly GatewayGroupEntry[]>
+  {
+    return [...this.groupNames].map(([chatAddress, name]) => ({ chatAddress, name }));
   }
   async presence(_chat: string, composing: boolean): Promise<void>
   {

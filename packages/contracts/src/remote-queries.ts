@@ -26,6 +26,15 @@ export const GatewayMediaBytesSchema = z.strictObject({
 /** The group as WhatsApp currently names it; the name is written by the group's participants. */
 export const GatewayGroupSchema = z.strictObject({ name: z.string().min(1).max(512) });
 export type GatewayGroup = z.infer<typeof GatewayGroupSchema>;
+/** A group chat the account takes part in, with its current name. */
+export const GatewayGroupEntrySchema = z.strictObject({
+  chatAddress: z.string().min(1).max(512),
+  name: z.string().max(512),
+});
+export type GatewayGroupEntry = z.infer<typeof GatewayGroupEntrySchema>;
+/** Every group chat the account currently takes part in. */
+export const GatewayGroupListSchema = z.strictObject({ groups: z.array(GatewayGroupEntrySchema).readonly() });
+export type GatewayGroupList = z.infer<typeof GatewayGroupListSchema>;
 const fields = { ...GatewayRequestIdentitySchema.shape, apiVersion: z.literal("1") };
 export const GatewayMediaUploadSchema = z.strictObject({
   ...fields,
@@ -53,6 +62,7 @@ export const GatewayQuerySchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ ...fields, type: z.literal("media.read"), sourceId: z.string().min(1).max(16384) }),
   z.strictObject({ ...fields, type: z.literal("group.get"), chatAddress: z.string().min(1).max(512) }),
+  z.strictObject({ ...fields, type: z.literal("group.list") }),
 ]);
 export type GatewayQuery = z.infer<typeof GatewayQuerySchema>;
 export const GatewayQueryResponseSchema = z.discriminatedUnion("type", [
@@ -71,10 +81,12 @@ export const GatewayQueryResponseSchema = z.discriminatedUnion("type", [
     result: GatewayMediaBytesSchema,
   }),
   z.strictObject({ ...fields, type: z.literal("group.get"), result: GatewayGroupSchema }),
+  z.strictObject({ ...fields, type: z.literal("group.list"), result: GatewayGroupListSchema }),
 ]).superRefine((response, context) =>
 {
   if (
     response.type !== "media.read" && response.type !== "media.readStored" && response.type !== "group.get"
+    && response.type !== "group.list"
     && response.result !== null
     && (response.result.workspaceId !== response.workspaceId
       || response.result.accountId !== response.accountId)

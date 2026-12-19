@@ -106,7 +106,7 @@ for (const transport of ["http", "redis"] as const)
 if (!redisUrl) throw new Error("Explicit isolated Redis fixture required");
 for (const transport of ["http", "redis"] as const)
 {
-  test(`group name reaches the scoped client over ${transport} and an unknown group fails`, async () =>
+  test(`group name and group list reach the scoped client over ${transport} and an unknown group fails`, async () =>
   {
     const fixture = new RemoteFixture();
     try
@@ -116,6 +116,11 @@ for (const transport of ["http", "redis"] as const)
       fixture.socket.groupNames.set(group, "Casa da Praia");
       assert.equal(await fixture.client.groupName(fixture.accountId, group), "Casa da Praia");
       await assert.rejects(fixture.client.groupName(fixture.accountId, "120363000000000002@g.us"));
+      fixture.socket.groupNames.set("120363000000000003@g.us", "Condomínio");
+      assert.deepEqual(await fixture.client.groups(fixture.accountId), [
+        { chatAddress: group, name: "Casa da Praia" },
+        { chatAddress: "120363000000000003@g.us", name: "Condomínio" },
+      ]);
     }
     finally
     {

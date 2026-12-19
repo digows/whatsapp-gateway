@@ -51,10 +51,18 @@ export interface GatewayStore
 {
   readonly workspaceId: string;
   createAccount(accountId?: string): Promise<Account>;
+  /** Creates the account to pair only with the expected number; repeating it with the same number returns it. */
+  registerAccount(accountId: string, expectedAddress: string): Promise<Account>;
   account(accountId: string): Promise<Account>;
   accounts(): Promise<readonly Account[]>;
   acquire(accountId: string): Promise<AccountLease>;
-  setState(lease: AccountLease, state: SessionState, nativeJid?: string, qr?: string): Promise<void>;
+  setState(
+    lease: AccountLease,
+    state: SessionState,
+    nativeJid?: string,
+    qr?: string,
+    pairingCode?: string,
+  ): Promise<void>;
   reserve(lease: AccountLease, message: OutboundMessage, count: number): Promise<SendOperation>;
   save(lease: AccountLease, operation: SendOperation, acceptedPart?: AcceptedOutboundPart): Promise<void>;
   operation(accountId: string, key: string): Promise<OperationResult>;

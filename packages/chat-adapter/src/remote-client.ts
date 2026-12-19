@@ -6,6 +6,7 @@ import {
   type GatewayCommandResponse,
   GatewayCommandResultSchema,
   GatewayCommandSchema,
+  type GatewayGroupEntry,
   type GatewayHistoryPage,
   type GatewayHistoryRequest,
   type GatewayMediaUploadResult,
@@ -297,6 +298,13 @@ export class GatewayRemoteClient implements GatewayOperations
     const response = await this.query({ ...this.identity(accountId), type: "group.get", chatAddress });
     if (response.type !== "group.get") throw new Error("Unexpected group result");
     return response.result.name;
+  }
+  /** Every group chat the account takes part in, with its current name; only its session owner answers. */
+  async groups(accountId: string): Promise<readonly GatewayGroupEntry[]>
+  {
+    const response = await this.query({ ...this.identity(accountId), type: "group.list" });
+    if (response.type !== "group.list") throw new Error("Unexpected group list result");
+    return response.result.groups;
   }
   async operation(accountId: string, key: string): Promise<OperationResult>
   {

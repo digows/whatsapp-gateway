@@ -3,6 +3,7 @@ import {
   AccountScopeSchema,
   canonicalGatewayJson,
   type DeliveryObservation,
+  ExpectedAddressSchema,
   GatewayIdentifierSchema,
   type GroupMembershipChange,
   GroupMembershipChangeSchema,
@@ -19,7 +20,7 @@ import { type Selectable, sql, type Transaction } from "kysely";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AcceptedOutboundPart } from "../../domain/accepted-outbound-part.ts";
-import { GatewayResourceUnavailableError } from "../../domain/errors.ts";
+import { GatewayConflictError, GatewayResourceUnavailableError } from "../../domain/errors.ts";
 import {
   type AccountLease,
   type AuthenticationMutation,
@@ -77,6 +78,14 @@ export class SqlGatewayStore implements GatewayStore
   }
   async createAccount(requestedAccountId: string = randomUUID()): Promise<Account>
   {
+    return this.insertAccount(requestedAccountId, null);
+  }
+  async registerAccount(requestedAccountId: string, requestedExpectedAddress: string): Promise<Account>
+  {
+    return this.insertAccount(requestedAccountId, ExpectedAddressSchema.parse(requestedExpectedAddress));
+  }
+  private async insertAccount(requestedAccountId: string, expectedAddress: string | null): Promise<Account>
+  {
     const accountId = GatewayIdentifierSchema.parse(requestedAccountId);
     AccountScopeSchema.parse({ workspaceId: this.workspaceId, accountId });
     await this.transaction(async transaction =>
@@ -86,7 +95,21 @@ export class SqlGatewayStore implements GatewayStore
         id: accountId,
         native_jid: null,
         qr: null,
+        expected_address: expectedAddress,
+        pairing_code: null,
       }).onConflict(conflict => conflict.doNothing()).returningAll().executeTakeFirst();
+      if (!created && expectedAddress !== null)
+      {
+        const existing = await transaction.selectFrom("account").select("expected_address").where(
+          "workspace_id",
+          "=",
+          this.workspaceId,
+        ).where("id", "=", accountId).executeTakeFirstOrThrow();
+        if (existing.expected_address !== expectedAddress)
+        {
+          throw new GatewayConflictError("Account is registered for another number");
+        }
+      }
       if (created)
       {
         await appendGatewayEvent(this, transaction, accountId, {
@@ -117,6 +140,8 @@ export class SqlGatewayStore implements GatewayStore
       generation: row.generation,
       nativeJid: row.native_jid,
       qr: row.qr,
+      expectedAddress: row.expected_address,
+      pairingCode: row.pairing_code,
     };
   }
   async account(requestedAccountId: string): Promise<Account>
@@ -187,7 +212,13 @@ export class SqlGatewayStore implements GatewayStore
     const row = await (this.storage.engine === "postgresql" ? query.forUpdate() : query).executeTakeFirst();
     if (!row) throw new Error("Account ownership changed");
   }
-  async setState(lease: AccountLease, state: SessionState, nativeJid?: string, qr?: string): Promise<void>
+  async setState(
+    lease: AccountLease,
+    state: SessionState,
+    nativeJid?: string,
+    qr?: string,
+    pairingCode?: string,
+  ): Promise<void>
   {
     await this.transaction(async transaction =>
     {
@@ -201,11 +232,12 @@ export class SqlGatewayStore implements GatewayStore
         state,
         native_jid: nativeJid ?? sql`native_jid`,
         qr: qr ?? null,
+        pairing_code: pairingCode ?? null,
       }).where("workspace_id", "=", this.workspaceId).where("id", "=", lease.accountId).returningAll()
         .executeTakeFirstOrThrow();
       if (
         previous.state !== updated.state || previous.native_jid !== updated.native_jid
-        || previous.qr !== updated.qr
+        || previous.qr !== updated.qr || previous.pairing_code !== updated.pairing_code
       )
       {
         await appendGatewayEvent(this, transaction, lease.accountId, {

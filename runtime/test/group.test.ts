@@ -11,7 +11,7 @@ import { SqlGatewayHistory } from "../src/infrastructure/sql/history.ts";
 import { migrateGatewayStorage, openGatewayStorage } from "../src/infrastructure/sql/storage.ts";
 import { NativeSocketFixture } from "./support/native-socket.ts";
 
-test("group query returns the name WhatsApp currently gives the account's group and fails without one", async () =>
+test("group queries return the name and the list of groups WhatsApp currently gives the account, and fail without one", async () =>
 {
   const temporaryRoot = process.env["TMPDIR"];
   if (!temporaryRoot) throw new Error("Explicit owned TMPDIR required");
@@ -92,6 +92,24 @@ test("group query returns the name WhatsApp currently gives the account's group 
       ),
     );
     assert.equal(socket.groupQueries.length, 3);
+
+    // The list asks WhatsApp for every group the account takes part in, ordered by address.
+    socket.groupSubjects.set(group, "Casa da Praia");
+    socket.groupSubjects.set("120363000000000000@g.us", "Condomínio");
+    const { chatAddress: _listedAddress, ...listing } = {
+      ...request,
+      requestId: randomUUID(),
+      type: "group.list",
+    };
+    assert.deepEqual(await queries.execute(principal, listing), {
+      ...listing,
+      result: {
+        groups: [
+          { chatAddress: "120363000000000000@g.us", name: "Condomínio" },
+          { chatAddress: group, name: "Casa da Praia" },
+        ],
+      },
+    });
   }
   finally
   {

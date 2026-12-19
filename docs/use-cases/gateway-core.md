@@ -224,6 +224,11 @@ including durable intake, ACK/reclaim, publication, ACLs and adapter interoperab
 regressions cover the minimum version, multi-digit minors, unsupported majors and malformed INFO.
 It uses the pinned node-redis client rather than a generic broker abstraction.
 Account bindings come from trusted operator principals and explicit account IDs, not message fields.
+A binding may instead name `"*"`, every account of its workspace, when its principal holds a
+workspace-wide grant. The transport then lists the workspace's accounts at most once per
+`accountRefreshMs` (default 1 second) and registers the streams and consumer group of each account
+created since, so an account registered at runtime is served without a restart. A workspace with a
+`"*"` binding has no other binding.
 `gatewayStreamNames(prefix, scope)` owns deterministic lowercase UUID stream names:
 `{prefix}:{workspaceId}:{accountId}:commands`, `:results` and `:events` (default prefix `gateway:v1`).
 Separate account keys let Redis ACLs restrict producer/consumer access before application validation.
@@ -284,7 +289,13 @@ in the request logs. Remote account/operation results must match the route's aut
 
 - `POST /v1/commands`: validate version/content/scope, commit SQL intake and return 202. A replay
   can return its already completed receipt, still with the original identity/sequence.
-- `GET /v1/accounts/{workspaceId}/{accountId}`: scoped account state and available pairing QR.
+- `GET /v1/accounts/{workspaceId}/{accountId}`: scoped account state, its expected number and the
+  available pairing QR and pairing code.
+- `PUT /v1/accounts/{workspaceId}/{accountId}`: registers the account at runtime with
+  `AccountRegistrationRequestSchema`, to pair only with its `expectedAddress`. The same number again
+  returns the account; another number conflicts (409). Enabling it stays a desired-state change.
+- `GET /v1/accounts/{workspaceId}/{accountId}/groups`: every group chat the account takes part in,
+  as `group.list` answers it.
 - `GET /v1/accounts/{workspaceId}/{accountId}/commands/{requestId}`: durable command outcome.
 - `GET /v1/accounts/{workspaceId}/{accountId}/operations/{key}`: native send-operation observation.
 - `GET`/`PUT /v1/accounts/{workspaceId}/{accountId}/desired`: scoped durable revisioned intent,
@@ -374,6 +385,12 @@ implemented; Redis Streams publication runs independently of the session coordin
 ## Session flow and ownership
 
 `store.createAccount()` creates a scoped account without starting WhatsApp.
+`store.registerAccount(accountId, expectedAddress)` does the same for an account created at runtime
+that must pair only with one number. `expectedAddress` is that number as WhatsApp resolves it: its
+JID's user part, country code and number in digits. A typed number can differ from it (Brazilian
+mobiles often resolve without the ninth digit), so a caller resolves it first through a registered
+account's contact lookup. Repeating the registration with the same number returns the account;
+another number is a conflict. Configured accounts have no expected number.
 `Gateway.start()` acquires exclusive account ownership and advances the ownership
 generation (a dedicated advisory-lock connection in PostgreSQL; a local lease under SQLite file
 exclusivity) before creating the Baileys connection. Concurrent starts in one Gateway share that
@@ -381,7 +398,19 @@ start; another owner is rejected. A failed connection factory releases the acqui
 
 The state is STOPPED, CONNECTING, AWAITING_PAIRING, CONNECTED, LOGGED_OUT or FAILED.
 QR observations retain their PNG data URL in private account state. The unpaired attempt has a
-bounded deadline; refreshing a QR does not create an unlimited attempt. `restart()` is explicit.
+bounded deadline, `gateway.pairingTimeoutMs` (default 30 seconds); refreshing a QR does not create an
+unlimited attempt. `restart()` is explicit.
+An account with an expected number also gets a pairing code: on the socket's first QR the gateway
+asks WhatsApp for one for that number, once per socket, and publishes it with the QR in the
+AWAITING_PAIRING state. The code is a credential: it is never logged, and any later state clears it
+together with the QR. A session is paired once WhatsApp signed its device identity
+(`creds.account`). A pairing code request alone already writes the number into the credentials, so
+an attempt that expires after a request leaves no paired session: the next start registers again
+instead of logging in, and restore leaves it alone.
+When the socket opens, an account with an expected number compares the paired number with it before
+CONNECTED and before any message is handled. A different number unlinks the device from that phone
+(`logout`), clears the credentials and ends LOGGED_OUT, which blocks the revision like a revoked
+session; nothing received from that number is kept, and the state carries no further reason.
 Authentication/Signal writes are serialized and generation checked. A successful scan followed by
 native restart-required (515) recreates the socket using the saved identity even when Baileys'
 `registered` flag remains false. Logout (401) clears revoked authentication. Other paired closes
@@ -398,7 +427,8 @@ the process for six hours. A failed read keeps the last revision read, or the Ba
 none was read, logs `whatsapp_web_version_unavailable`, and the next socket reads again. A connection
 built without a revision source keeps the Baileys default.
 
-`restore()` makes one pass over this workspace's accounts with saved paired credentials; it skips
+`restore()` makes one pass over this workspace's accounts with saved paired credentials (a signed
+device identity); it skips
 accounts already owned elsewhere. It does not continuously claim idle accounts or initiate new QR
 pairing for logged-out accounts. Stop drains work, closes the socket, flushes authentication and
 releases ownership. It is a technical stop, not a durable administrative disable policy.
@@ -734,8 +764,9 @@ readable only when its message identity is unambiguous, including cached objects
 No geographic rewriting or extra contact lookup changes the native correlation.
 
 `POST /v1/queries` uses `GatewayQuerySchema` for account/operation observations,
-retained history pages/messages, lazy native media, stored references and group names. Queries
-are authorized before execution and, except `group.get`, do not need a locally connected account.
+retained history pages/messages, lazy native media, stored references, group names and group lists.
+Queries are authorized before execution and, except `group.get` and `group.list`, do not need a
+locally connected account.
 HTTP retains the optimized binary native-media GET route. JSON and Redis media
 responses use bounded base64, with its encoding overhead. HTTP's configured
 request-byte limit also bounds upload sizes; it defaults to 1 MiB and allows up
@@ -748,6 +779,11 @@ socket. It also fails for an address that is not
 a group, a group WhatsApp does not know or the account is not in, an empty name, or no answer within
 the registration timeout. The name is written by the group's participants; the gateway does not
 store it.
+
+`group.list` returns `{ groups }`, every group chat the account takes part in with the subject
+WhatsApp currently gives it, ordered by chat address. Like `group.get` it asks WhatsApp at query time,
+only on the instance that owns the account and with a paired, connected socket, and it fails
+otherwise; `GET .../groups` serves the same list over HTTP.
 
 `POST /v1/media` accepts `GatewayMediaUploadSchema` when private object storage is
 configured. Bytes and metadata determine the scoped object key; repeated uploads
@@ -806,7 +842,7 @@ native startup and SQL placement on both backends; bind failure also releases th
 
 Pino JSON logging has a global threshold and optional runtime/sessions/baileys/http/redis/webhooks/
 fleet thresholds. Valid levels are trace/debug/info/warn/error/fatal/silent. Connection/session
-records carry scope/generation, state and pairing flags without QR or credentials. Protocol adapter
+records carry scope/generation, state and pairing flags without QR, pairing code or credentials. Protocol adapter
 logs discard arbitrary objects/bindings and raw XML, exposing classified literals or signal hashes
 and safe error codes. Intentional socket close is a debug event, not an error stack. HTTP logs record
 request identity/route/status/duration, not credentials or bodies. Tests capture secret-bearing

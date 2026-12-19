@@ -20,6 +20,8 @@ export interface StreamPublicationWork
 export interface RedisStreamStore
 {
   readonly workspaceId: string;
+  /** Every account of the workspace, created by configuration or at runtime. */
+  accountIds(): Promise<readonly string[]>;
   register(accountId: string, streams: GatewayStreamNames): Promise<void>;
   intake(
     principal: GatewayPrincipal,

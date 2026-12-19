@@ -1,6 +1,8 @@
 import {
   type Account,
   type ContactRegistration,
+  type GatewayGroupEntry,
+  GatewayGroupEntrySchema,
   type GroupMembershipChange,
   GroupMembershipChangeSchema,
   type InboundMessage,
@@ -15,6 +17,7 @@ import makeWASocket, {
   isJidBroadcast,
   isJidGroup,
   isJidNewsletter,
+  jidDecode,
   jidNormalizedUser,
   proto,
   type WAMessage,
@@ -113,7 +116,15 @@ export class BaileysConnection implements WhatsAppConnection
     this.failure = undefined;
     this.stopping = undefined;
     this.authentication = await this.authenticationStore.load();
-    this.logger.info({ event: "socket_starting", paired: Boolean(this.authentication.creds.me) });
+    if (!this.paired() && this.authentication.creds.me)
+    {
+      // A pairing code request names the number before pairing completes; without a paired device WhatsApp must
+      // see a new registration, not a login.
+      delete this.authentication.creds.me;
+      this.authentication.creds.pairingCode = undefined;
+      await this.authenticationStore.saveCredentials();
+    }
+    this.logger.info({ event: "socket_starting", paired: this.paired() });
     this.pairingDeadline = Date.now() + this.pairingTimeoutMs;
     await events.state("CONNECTING");
     await this.createSocket();
@@ -135,7 +146,8 @@ export class BaileysConnection implements WhatsAppConnection
     });
     this.socket = socket;
     const createdGroups = new Set<string>();
-    if (!this.authentication.creds.me)
+    let pairingCode: string | undefined;
+    if (!this.paired())
     {
       this.pairingTimer = setTimeout(() =>
       {
@@ -166,7 +178,7 @@ export class BaileysConnection implements WhatsAppConnection
       enqueue(async () =>
       {
         await this.authenticationStore.saveCredentials();
-        this.logger.debug({ event: "credentials_persisted", paired: Boolean(this.authentication?.creds.me) });
+        this.logger.debug({ event: "credentials_persisted", paired: this.paired() });
       }));
     socket.ev.on("connection.update", update =>
       enqueue(async () =>
@@ -175,11 +187,26 @@ export class BaileysConnection implements WhatsAppConnection
           event: "socket_connection_update",
           connection: update.connection,
           qrAvailable: Boolean(update.qr),
-          paired: Boolean(this.authentication?.creds.me),
+          paired: this.paired(),
         });
         if (update.qr)
         {
-          await this.events?.state("AWAITING_PAIRING", undefined, await QRCode.toDataURL(update.qr));
+          const expected = this.account?.expectedAddress;
+          if (expected && pairingCode === undefined && !this.paired())
+          {
+            pairingCode = await withBaileysTimeout(
+              socket.requestPairingCode(expected),
+              this.registrationTimeoutMs,
+              "pairing code",
+              this.abort.signal,
+            );
+          }
+          await this.events?.state(
+            "AWAITING_PAIRING",
+            undefined,
+            await QRCode.toDataURL(update.qr),
+            pairingCode,
+          );
         }
         if (update.connection === "open")
         {
@@ -188,8 +215,15 @@ export class BaileysConnection implements WhatsAppConnection
           this.reconnectStartedAt = undefined;
           const id = this.authentication?.creds.me?.id;
           if (!id) throw new Error("Connected WhatsApp identity unavailable");
+          const connected = jidNormalizedUser(id);
+          const expected = this.account?.expectedAddress;
+          if (expected && jidDecode(connected)?.user !== expected)
+          {
+            await this.refuseIdentity(socket);
+            return;
+          }
           await this.authenticationStore.saveCredentials();
-          await this.events?.state("CONNECTED", jidNormalizedUser(id));
+          await this.events?.state("CONNECTED", connected);
         }
         if (update.connection === "close")
         {
@@ -197,7 +231,7 @@ export class BaileysConnection implements WhatsAppConnection
           await this.authenticationStore.flush();
           const error = update.lastDisconnect?.error;
           const code = disconnectCode(error);
-          const paired = Boolean(this.authentication?.creds.me);
+          const paired = this.paired();
           this.logger[code === DisconnectReason.restartRequired ? "info" : "warn"]({
             event: "socket_disconnected",
             paired,
@@ -281,9 +315,39 @@ export class BaileysConnection implements WhatsAppConnection
         }
       }));
   }
+  /** Paired once WhatsApp signed this device's identity: a pairing code request alone names the number. */
+  private paired(): boolean
+  {
+    return Boolean(this.authentication?.creds.account);
+  }
+  /**
+   * The phone paired a number other than the account's expected one: the device is unlinked from it, its
+   * credentials cleared and the account logged out, before anything from that number is handled.
+   */
+  private async refuseIdentity(socket: WASocket): Promise<void>
+  {
+    this.logger.warn({ event: "socket_identity_mismatch" });
+    this.stopped = true;
+    this.socket = null;
+    clearTimeout(this.timer);
+    try
+    {
+      await withBaileysTimeout(socket.logout(), this.registrationTimeoutMs, "logout");
+    }
+    catch (error)
+    {
+      this.logger.warn({ event: "socket_logout_failed", failure: describeWhatsAppError(error) });
+    }
+    finally
+    {
+      await closeBaileysSocket(socket, 15000).catch(() => undefined);
+    }
+    await this.authenticationStore.clear();
+    await this.events?.state("LOGGED_OUT");
+  }
   private async expirePairing(socket: WASocket): Promise<void>
   {
-    if (this.socket !== socket || this.authentication?.creds.me || this.stopped) return;
+    if (this.socket !== socket || this.paired() || this.stopped) return;
     this.stopped = true;
     this.socket = null;
     try
@@ -510,7 +574,7 @@ export class BaileysConnection implements WhatsAppConnection
     const account = this.account;
     if (!account) throw new Error("WhatsApp account is not initialized");
     const socket = this.socket;
-    if (!socket || this.stopped || !this.lease.alive || !this.authentication?.creds.me)
+    if (!socket || this.stopped || !this.lease.alive || !this.paired())
     {
       return {
         workspaceId: account.workspaceId,
@@ -534,7 +598,7 @@ export class BaileysConnection implements WhatsAppConnection
   {
     if (!/^[0-9]+(?:-[0-9]+)?@g\.us$/u.test(chatAddress)) throw new Error("WhatsApp group address invalid");
     const socket = this.socket;
-    if (!socket || this.stopped || !this.lease.alive || !this.authentication?.creds.me)
+    if (!socket || this.stopped || !this.lease.alive || !this.paired())
     {
       throw new Error("WhatsApp socket unavailable");
     }
@@ -545,6 +609,24 @@ export class BaileysConnection implements WhatsAppConnection
       this.abort.signal,
     );
     return metadata.subject;
+  }
+
+  async listGroups(): Promise<readonly GatewayGroupEntry[]>
+  {
+    const socket = this.socket;
+    if (!socket || this.stopped || !this.lease.alive || !this.paired())
+    {
+      throw new Error("WhatsApp socket unavailable");
+    }
+    const groups = await withBaileysTimeout(
+      socket.groupFetchAllParticipating(),
+      this.registrationTimeoutMs,
+      "group listing",
+      this.abort.signal,
+    );
+    return Object.values(groups).map(group =>
+      GatewayGroupEntrySchema.parse({ chatAddress: group.id, name: group.subject ?? "" })
+    ).sort((left, right) => left.chatAddress.localeCompare(right.chatAddress));
   }
 
   async send(prepared: PreparedWhatsAppSend): Promise<WhatsAppSendReceipt>

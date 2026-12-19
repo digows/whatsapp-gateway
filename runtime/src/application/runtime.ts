@@ -131,7 +131,7 @@ export class GatewayRuntime
               lease,
               this.media?.repository ?? null,
               undefined,
-              30000,
+              configuration.gateway.pairingTimeoutMs,
               10000,
               this.scopeLogger("baileys", account).child({ generation: lease.generation }),
               this.webVersion,

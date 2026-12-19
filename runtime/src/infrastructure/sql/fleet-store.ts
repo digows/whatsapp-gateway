@@ -19,7 +19,8 @@ import { SqlCommandInbox } from "./command-inbox.ts";
 import { appendGatewayEvent } from "./event-log.ts";
 import { type GatewayTransaction, SqlGatewayStore } from "./gateway-store.ts";
 import type { DesiredAccountTable } from "./tables.ts";
-const PairedIdentitySchema = z.object({ me: z.object({ id: z.string().min(1) }) });
+/** Paired once WhatsApp signed the device identity: a pairing code request alone already names the number. */
+const PairedIdentitySchema = z.object({ account: z.object({}) });
 export class SqlFleetStore implements GatewayFleetStore
 {
   readonly workspaceId: string;

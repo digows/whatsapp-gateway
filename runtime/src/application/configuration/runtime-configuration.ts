@@ -1,9 +1,9 @@
-import { AccountScopeSchema, GatewayIdentifierSchema } from "@digows/whatsapp-gateway-contracts";
+import { GatewayIdentifierSchema } from "@digows/whatsapp-gateway-contracts";
 import { z } from "zod";
 import { AccountGrantSchema, GatewayPrincipal } from "../../domain/authorization.ts";
 import { WebhookDeliveryPolicySchema } from "../../domain/webhook-outbox.ts";
 import { GatewayHttpConfigurationSchema } from "../../infrastructure/http/transport.ts";
-import { GatewayRedisConfigurationSchema } from "../../infrastructure/redis/transport.ts";
+import { GatewayRedisConfigurationSchema, workspaceAccounts } from "../../infrastructure/redis/transport.ts";
 import { MediaStorageConfigurationSchema } from "../../infrastructure/s3/configuration.ts";
 import { WebhookDestinationSchema } from "../../infrastructure/sql/webhook-outbox.ts";
 import { FleetConfigurationSchema } from "../fleet-participant.ts";
@@ -43,7 +43,12 @@ export const GatewayRuntimeConfigurationSchema = z.strictObject({
   http: GatewayHttpConfigurationSchema.prefault({ enabled: true }),
   redis: z.strictObject({
     transport: GatewayRedisConfigurationSchema.prefault({ enabled: false }),
-    bindings: z.array(AccountScopeSchema.extend({ principalId: z.string().min(1) })).default([]),
+    bindings: z.array(z.strictObject({
+      workspaceId: GatewayIdentifierSchema,
+      /** An account, or "*" for every account of the workspace, including those created at runtime. */
+      accountId: z.union([z.literal(workspaceAccounts), GatewayIdentifierSchema]),
+      principalId: z.string().min(1),
+    })).default([]),
     retentionMs: z.number().int().nonnegative().max(365 * 86400000).default(0),
   }).prefault({}),
   webhooks: z.strictObject({
@@ -91,14 +96,21 @@ export const GatewayRuntimeConfigurationSchema = z.strictObject({
     }
     try
     {
-      principal.authorize(binding);
+      if (binding.accountId === workspaceAccounts) principal.authorizeWorkspace(binding.workspaceId);
+      else principal.authorize({ workspaceId: binding.workspaceId, accountId: binding.accountId });
     }
     catch
     {
       fail("Redis binding is not authorized by its principal");
     }
     const key = `${binding.workspaceId}:${binding.accountId}`;
-    if (bindings.has(key)) fail("Duplicate Redis account binding");
+    const wildcard = `${binding.workspaceId}:${workspaceAccounts}`;
+    // A workspace-wide binding already consumes every account of its workspace.
+    if (
+      bindings.has(key) || bindings.has(wildcard)
+      || (binding.accountId === workspaceAccounts
+        && [...bindings].some(bound => bound.startsWith(`${binding.workspaceId}:`)))
+    ) fail("Duplicate Redis account binding");
     bindings.add(key);
   }
   const destinations = new Set<string>();

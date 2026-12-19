@@ -1,9 +1,11 @@
 import {
+  AccountRegistrationRequestSchema,
   DesiredAccountRequestSchema,
   DesiredAccountSchema,
   GatewayAccountResultSchema,
   GatewayCommandResultSchema,
   GatewayCommandSchema,
+  GatewayGroupListSchema,
   GatewayHttpErrorSchema,
   GatewayMediaUploadResultSchema,
   GatewayMediaUploadSchema,
@@ -107,8 +109,39 @@ export function createGatewayOpenApi()
           parameters: accountParameters,
           responses: {
             "200": jsonResponse(
-              "Scoped account observation, including pairing QR when available",
+              "Scoped account observation, including pairing QR and pairing code when available",
               "GatewayAccountResult",
+            ),
+            ...errors,
+          },
+        },
+        put: {
+          operationId: "registerAccount",
+          parameters: accountParameters,
+          description:
+            "Creates the account at runtime to pair only with expectedAddress, the number as WhatsApp resolves it (its JID's user part). Repeating it with the same number returns the account; another number conflicts. Pairing with a different number logs the account out. Enabling it stays a desired-state change.",
+          requestBody: {
+            required: true,
+            content: { "application/json": { schema: schemaReference("AccountRegistrationRequest") } },
+          },
+          responses: {
+            "200": jsonResponse("Account registered", "GatewayAccountResult"),
+            ...errors,
+            "409": jsonResponse("Account registered for another number", "GatewayHttpError"),
+            "408": jsonResponse("Request body deadline expired", "GatewayHttpError"),
+            "413": jsonResponse("Request byte limit exceeded", "GatewayHttpError"),
+            "415": jsonResponse("Expected application/json", "GatewayHttpError"),
+          },
+        },
+      },
+      "/v1/accounts/{workspaceId}/{accountId}/groups": {
+        get: {
+          operationId: "listGroups",
+          parameters: accountParameters,
+          responses: {
+            "200": jsonResponse(
+              "Every group chat the account takes part in, asked of WhatsApp by the account's session owner",
+              "GatewayGroupList",
             ),
             ...errors,
           },
@@ -194,6 +227,8 @@ export function createGatewayOpenApi()
         GatewayQuery: z.toJSONSchema(GatewayQuerySchema, { io: "input" }),
         GatewayQueryResponse: z.toJSONSchema(GatewayQueryResponseSchema, { io: "input" }),
         DesiredAccount: z.toJSONSchema(DesiredAccountSchema, { io: "input" }),
+        AccountRegistrationRequest: z.toJSONSchema(AccountRegistrationRequestSchema, { io: "input" }),
+        GatewayGroupList: z.toJSONSchema(GatewayGroupListSchema, { io: "input" }),
         DesiredAccountRequest: z.toJSONSchema(DesiredAccountRequestSchema, { io: "input" }),
         GatewayCommand: z.toJSONSchema(GatewayCommandSchema, { io: "input" }),
         GatewayCommandResult: z.toJSONSchema(GatewayCommandResultSchema, { io: "input" }),

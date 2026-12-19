@@ -119,7 +119,9 @@ Migrations are explicit and versioned under [runtime/migrations](runtime/migrati
 [gateway-observed history](runtime/migrations/008_message_history.sql) and its
 [SQLite counterpart](runtime/migrations/sqlite/007_message_history.sql), followed by schema 9
 [workspace file binding](runtime/migrations/sqlite/008_workspace_binding.sql) and the
-[PostgreSQL version marker](runtime/migrations/009_workspace_storage.sql). Apply them once with an
+[PostgreSQL version marker](runtime/migrations/009_workspace_storage.sql), and schema 10
+[account registration](runtime/migrations/010_account_registration.sql) with its
+[SQLite counterpart](runtime/migrations/sqlite/009_account_registration.sql). Apply them once with an
 administrative configuration, then serve with a restricted runtime configuration. Startup verifies
 the schema without migrating. Backend selection does not convert legacy data or copy it between engines.
 
@@ -148,8 +150,12 @@ provisions configured accounts, preserves durable desired state and runs fleet, 
 Redis and webhook loops. An omitted account `enabled` leaves its recorded intent unchanged; an
 explicit value updates it only when different. To authorize a fresh pairing attempt, use a new CAS
 revision through `/desired`; restarting the process does not manufacture new pairing intent.
-Read QR/account state through the authenticated scoped API. The default direct media mode needs no
-object store. Optional S3-compatible configuration uses the same limits as the core.
+Read QR/account state through the authenticated scoped API. An account can also be registered at
+runtime with `PUT /v1/accounts/{workspaceId}/{accountId}` and an `expectedAddress`, the number as
+WhatsApp resolves it; it then pairs only with that number, by QR or by the pairing code its state
+publishes, and pairing another number logs it out. Enable it through `/desired` as above. Raise
+`gateway.pairingTimeoutMs` (default 30000) to leave time for typing a pairing code. The default
+direct media mode needs no object store. Optional S3-compatible configuration uses the same limits as the core.
 
 `GET /health/live` reports that HTTP is listening. `GET /health/ready` reports running state plus the
 latest SQL/Redis probes, and becomes unavailable during startup/drain. It does not assert that every
@@ -243,9 +249,9 @@ and run `pnpm release:check`. After review, push the accepted main commit and cr
 on that exact commit:
 
 ```sh
-git tag -a v4.4.0 <accepted-commit> -m 'WhatsApp Gateway 4.4.0'
+git tag -a v4.5.0 <accepted-commit> -m 'WhatsApp Gateway 4.5.0'
 git push origin main
-git push origin v4.4.0
+git push origin v4.5.0
 ```
 
 The tag workflow rejects mismatched versions, lightweight tags and commits outside main. It runs
@@ -337,7 +343,9 @@ await redis.publishOnce();
 
 `gatewayStreamNames(prefix, scope)` from contracts computes per-account command/result/event keys.
 XADD a single `payload` field containing the same versioned command used by HTTP. Use account-specific
-Redis ACL keys; never derive a producer identity from command fields. `/asyncapi.json` describes the
+Redis ACL keys; never derive a producer identity from command fields. A binding with `accountId: "*"`
+serves every account of its workspace, including accounts registered at runtime, and needs a
+principal with a workspace-wide grant; it looks for new accounts every `accountRefreshMs`. `/asyncapi.json` describes the
 actual bindings and the common payloads. Runtime ACL permissions include INFO, XGROUP CREATE,
 XAUTOCLAIM, XREADGROUP, XACK, XADD, WAITAOF, XTRIM and TIME (plus connection handshake).
 
@@ -472,12 +480,12 @@ These limits are documented in the [owning use case](docs/use-cases/gateway-core
 
 ### Install the consumer packages
 
-Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.4.0:
+Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.5.0:
 
 ```sh
-gh release download v4.4.0 --repo digows/whatsapp-gateway \
-  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.4.0
-cd gateway-4.4.0
+gh release download v4.5.0 --repo digows/whatsapp-gateway \
+  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.5.0
+cd gateway-4.5.0
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -498,8 +506,8 @@ release checksums above, install the immutable versioned URLs:
 
 ```sh
 pnpm add \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.4.0/digows-whatsapp-gateway-contracts-4.4.0.tgz \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.4.0/digows-chat-adapter-whatsapp-gateway-4.4.0.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.5.0/digows-whatsapp-gateway-contracts-4.5.0.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.5.0/digows-chat-adapter-whatsapp-gateway-4.5.0.tgz \
   chat@4.45.0
 ```
 

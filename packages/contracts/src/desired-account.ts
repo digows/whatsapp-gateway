@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AccountScopeSchema, GatewayIdentifierSchema } from "./gateway.ts";
+import { AccountScopeSchema, ExpectedAddressSchema, GatewayIdentifierSchema } from "./gateway.ts";
 export const DesiredAccountRequestSchema = AccountScopeSchema.extend({
   apiVersion: z.literal("1"),
   expectedRevision: z.number().int().nonnegative().max(2147483646),
@@ -15,3 +15,9 @@ export const DesiredAccountSchema = AccountScopeSchema.extend({
   blockedRevision: z.number().int().nonnegative(),
 });
 export type DesiredAccount = z.infer<typeof DesiredAccountSchema>;
+/** Registers an account at runtime, to pair only with the expected number; enabling it stays a desired-state change. */
+export const AccountRegistrationRequestSchema = AccountScopeSchema.extend({
+  apiVersion: z.literal("1"),
+  expectedAddress: ExpectedAddressSchema,
+});
+export type AccountRegistrationRequest = z.infer<typeof AccountRegistrationRequestSchema>;

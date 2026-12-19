@@ -32,6 +32,8 @@ const EnabledRedisSchema = z.strictObject({
   group: z.string().min(1).max(128).default("gateway"),
   reclaimIdleMs: z.number().int().positive().max(300000).default(30000),
   commandTimeoutMs: z.number().int().min(100).max(60000).default(10000),
+  /** How often a workspace-wide binding looks for accounts created since it last looked. */
+  accountRefreshMs: z.number().int().positive().max(300000).default(1000),
 });
 export const GatewayRedisConfigurationSchema = z.discriminatedUnion("enabled", [
   EnabledRedisSchema,
@@ -39,11 +41,13 @@ export const GatewayRedisConfigurationSchema = z.discriminatedUnion("enabled", [
 ]);
 export type GatewayRedisConfiguration = z.infer<typeof GatewayRedisConfigurationSchema>;
 export type GatewayRedisConfigurationInput = z.input<typeof GatewayRedisConfigurationSchema>;
+/** Binds one account's streams, or with accountId "*" every account of the workspace, including later ones. */
 export interface GatewayRedisAccountBinding
 {
   readonly accountId: string;
   readonly principal: GatewayPrincipal;
 }
+export const workspaceAccounts = "*";
 interface StreamPublisherTarget
 {
   readonly accountId: string;
@@ -59,7 +63,10 @@ export class GatewayRedisTransport
 {
   private readonly configuration: GatewayRedisConfiguration;
   private readonly client: NativeRedisClient | null;
-  private readonly bindings: readonly GatewayRedisAccountBinding[];
+  private readonly accountBindings: readonly GatewayRedisAccountBinding[];
+  private readonly workspacePrincipal: GatewayPrincipal | undefined;
+  private discovered: readonly GatewayRedisAccountBinding[] = [];
+  private discoveredAt: number | undefined;
   private readonly consumerId = randomUUID();
   private readonly controller = new AbortController();
   private readonly reclaimCursors = new Map<string, string>();
@@ -78,16 +85,22 @@ export class GatewayRedisTransport
   )
   {
     this.configuration = GatewayRedisConfigurationSchema.parse(configuration);
-    this.bindings = bindings.map(binding =>
+    const workspaceBindings = bindings.filter(binding => binding.accountId === workspaceAccounts);
+    this.accountBindings = bindings.filter(binding => binding.accountId !== workspaceAccounts).map(binding =>
     {
       const accountId = GatewayIdentifierSchema.parse(binding.accountId);
       binding.principal.authorize({ workspaceId: store.workspaceId, accountId });
       return { accountId, principal: binding.principal };
     });
-    if (new Set(this.bindings.map(binding => binding.accountId)).size !== this.bindings.length)
+    if (
+      new Set(this.accountBindings.map(binding => binding.accountId)).size !== this.accountBindings.length
+      || workspaceBindings.length > 1 || (workspaceBindings.length === 1 && this.accountBindings.length > 0)
+    )
     {
       throw new Error("Duplicate Redis account binding");
     }
+    this.workspacePrincipal = workspaceBindings[0]?.principal;
+    this.workspacePrincipal?.authorizeWorkspace(store.workspaceId);
     this.client = this.configuration.enabled
       ? createClient({
         url: this.configuration.url,
@@ -172,23 +185,51 @@ export class GatewayRedisTransport
     {
       throw new Error("Redis Streams requires noeviction");
     }
-    for (const binding of this.bindings)
-    {
-      const streams = gatewayStreamNames(configuration.prefix, {
-        workspaceId: this.store.workspaceId,
-        accountId: binding.accountId,
-      });
-      await this.store.register(binding.accountId, streams);
-      try
-      {
-        await this.commands().xGroupCreate(streams.commands, configuration.group, "0-0", { MKSTREAM: true });
-      }
-      catch (error)
-      {
-        if (!(error instanceof Error) || !error.message.startsWith("BUSYGROUP ")) throw error;
-      }
-    }
+    for (const binding of this.accountBindings) await this.registerStreams(binding.accountId);
+    // A reconnected workspace-wide binding registers every account again on its next look.
+    this.discovered = [];
+    this.discoveredAt = undefined;
     this.verified = true;
+  }
+  private async registerStreams(accountId: string): Promise<void>
+  {
+    const configuration = this.configuration;
+    if (!configuration.enabled) return;
+    const streams = gatewayStreamNames(configuration.prefix, {
+      workspaceId: this.store.workspaceId,
+      accountId,
+    });
+    await this.store.register(accountId, streams);
+    try
+    {
+      await this.commands().xGroupCreate(streams.commands, configuration.group, "0-0", { MKSTREAM: true });
+    }
+    catch (error)
+    {
+      if (!(error instanceof Error) || !error.message.startsWith("BUSYGROUP ")) throw error;
+    }
+  }
+  /** The bound accounts; a workspace-wide binding adds, at most once per refresh interval, accounts created since. */
+  private async bindings(): Promise<readonly GatewayRedisAccountBinding[]>
+  {
+    const principal = this.workspacePrincipal;
+    const configuration = this.configuration;
+    if (!principal || !configuration.enabled) return this.accountBindings;
+    if (this.discoveredAt !== undefined && Date.now() - this.discoveredAt < configuration.accountRefreshMs)
+    {
+      return this.discovered;
+    }
+    const known = new Set(this.discovered.map(binding => binding.accountId));
+    const added: GatewayRedisAccountBinding[] = [];
+    for (const accountId of await this.store.accountIds())
+    {
+      if (known.has(accountId)) continue;
+      await this.registerStreams(accountId);
+      added.push({ accountId, principal });
+    }
+    this.discovered = [...this.discovered, ...added];
+    this.discoveredAt = Date.now();
+    return this.discovered;
   }
   async consumeOnce(): Promise<number>
   {
@@ -210,7 +251,7 @@ export class GatewayRedisTransport
     if (!configuration.enabled) return 0;
     await this.ensureConnected();
     let consumed = 0;
-    for (const binding of this.bindings)
+    for (const binding of await this.bindings())
     {
       const streams = gatewayStreamNames(configuration.prefix, {
         workspaceId: this.store.workspaceId,
@@ -334,7 +375,7 @@ export class GatewayRedisTransport
     const configuration = this.configuration;
     if (!configuration.enabled) return false;
     await this.ensureConnected();
-    const targets: StreamPublisherTarget[] = this.bindings.flatMap(binding =>
+    const targets: StreamPublisherTarget[] = (await this.bindings()).flatMap(binding =>
     {
       const streams = gatewayStreamNames(configuration.prefix, {
         workspaceId: this.store.workspaceId,
@@ -398,7 +439,7 @@ export class GatewayRedisTransport
     );
     const milliseconds = Number(time[0]) * 1000 + Math.floor(Number(time[1]) / 1000);
     const threshold = `${Math.max(0, milliseconds - retentionMs)}-0`;
-    for (const binding of this.bindings)
+    for (const binding of await this.bindings())
     {
       const streams = gatewayStreamNames(this.configuration.prefix, {
         workspaceId: this.store.workspaceId,
