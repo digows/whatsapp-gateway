@@ -135,6 +135,12 @@ The log is not automatically trimmed in this increment; future delivery-state re
 this history/idempotency or rescan it to recreate successful webhook deliveries. Public SQL retention and webhook delivery are implemented; Redis publication uses separate SQL cursors.
 No delivery guarantee is inferred from the CloudEvents format itself.
 
+Within wire API 1, the current contracts read every payload a released gateway emits, so a gateway and its
+consumers roll out in either order. A key added to an emitted schema reads as its default when absent, and
+the writer always emits it. `packages/contracts/test/compatibility/<release>/` freezes what each release
+emits, starting with 4.3.0's `account.updated` event, `account.get` result and received message; each new
+minor release adds its own directory, and the contracts tests parse every one of them.
+
 ## Connected account group membership
 
 `com.digows.whatsapp.group.membership.v1` reports the connected number entering (`JOINED`)

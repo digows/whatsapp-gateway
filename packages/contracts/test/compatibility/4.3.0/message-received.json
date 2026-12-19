@@ -1,0 +1,28 @@
+{
+  "specversion": "1.0",
+  "id": "019b2a10-0000-7000-8000-000000000103",
+  "source": "urn:digows:whatsapp-gateway",
+  "type": "com.digows.whatsapp.message.received.v1",
+  "subject": "accounts/019b2a10-0000-7000-8000-000000000002",
+  "time": "2026-12-14T12:00:02.000Z",
+  "datacontenttype": "application/json",
+  "workspaceid": "019b2a10-0000-7000-8000-000000000001",
+  "accountid": "019b2a10-0000-7000-8000-000000000002",
+  "sequence": 8,
+  "data": {
+    "workspaceId": "019b2a10-0000-7000-8000-000000000001",
+    "accountId": "019b2a10-0000-7000-8000-000000000002",
+    "message": {
+      "channel": "WHATSAPP",
+      "receivingAddress": "5511999990000@s.whatsapp.net",
+      "chatAddress": "5511988887777@s.whatsapp.net",
+      "senderAddress": "5511988887777@s.whatsapp.net",
+      "senderDisplayName": "Fixture",
+      "mentionsReceiver": false,
+      "channelMessageId": "3EB0FIXTURE000000001",
+      "occurredAt": "2026-12-14T12:00:02.000Z",
+      "contentKind": "TEXT",
+      "text": "Olá"
+    }
+  }
+}

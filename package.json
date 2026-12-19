@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-gateway",
-  "version": "4.5.0",
+  "version": "4.5.1",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@12.9.1",
@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --conditions=development --import tsx --test --test-concurrency=1 runtime/test/*.test.ts packages/chat-adapter/test/*.test.ts scripts/*.test.mjs",
+    "test": "node --conditions=development --import tsx --test --test-concurrency=1 runtime/test/*.test.ts packages/contracts/test/*.test.ts packages/chat-adapter/test/*.test.ts scripts/*.test.mjs",
     "format": "dprint fmt --config dprint.json",
     "format:check": "dprint check --config dprint.json",
     "check": "pnpm format:check && pnpm typecheck && pnpm build && pnpm test",

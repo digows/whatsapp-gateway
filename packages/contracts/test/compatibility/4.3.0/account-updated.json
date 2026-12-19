@@ -1,0 +1,20 @@
+{
+  "specversion": "1.0",
+  "id": "019b2a10-0000-7000-8000-000000000101",
+  "source": "urn:digows:whatsapp-gateway",
+  "type": "com.digows.whatsapp.account.updated.v1",
+  "subject": "accounts/019b2a10-0000-7000-8000-000000000002",
+  "time": "2026-12-14T12:00:00.000Z",
+  "datacontenttype": "application/json",
+  "workspaceid": "019b2a10-0000-7000-8000-000000000001",
+  "accountid": "019b2a10-0000-7000-8000-000000000002",
+  "sequence": 7,
+  "data": {
+    "workspaceId": "019b2a10-0000-7000-8000-000000000001",
+    "accountId": "019b2a10-0000-7000-8000-000000000002",
+    "state": "CONNECTED",
+    "generation": 3,
+    "nativeJid": "5511999990000@s.whatsapp.net",
+    "qr": null
+  }
+}

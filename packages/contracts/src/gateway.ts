@@ -30,10 +30,16 @@ export const AccountSchema = AccountScopeSchema.extend({
   generation: z.number().int().nonnegative(),
   nativeJid: z.string().min(1).nullable(),
   qr: z.string().min(1).nullable(),
-  /** The number the account must pair with, or null for an account registered without one. */
-  expectedAddress: ExpectedAddressSchema.nullable(),
-  /** The code to type on the phone while pairing; a credential, present only while the account awaits pairing. */
-  pairingCode: z.string().min(1).nullable(),
+  /**
+   * The number the account must pair with, or null for an account registered without one. A 4.3 or 4.4 gateway
+   * emits no such key, so a missing key reads as null; every 4.5.1 gateway emits it.
+   */
+  expectedAddress: ExpectedAddressSchema.nullable().default(null),
+  /**
+   * The code to type on the phone while pairing; a credential, present only while the account awaits pairing. A
+   * missing key, from a 4.3 or 4.4 gateway, reads as null.
+   */
+  pairingCode: z.string().min(1).nullable().default(null),
 });
 export type Account = Readonly<z.infer<typeof AccountSchema>>;
 export const OperationResultSchema = AccountScopeSchema.extend({
