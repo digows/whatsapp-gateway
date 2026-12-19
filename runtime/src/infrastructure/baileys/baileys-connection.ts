@@ -147,6 +147,8 @@ export class BaileysConnection implements WhatsAppConnection
     this.socket = socket;
     const createdGroups = new Set<string>();
     let pairingCode: string | undefined;
+    // One code request per socket, whether WhatsApp answered it or not: asking again risks its rate limits.
+    let pairingCodeRequested = false;
     if (!this.paired())
     {
       this.pairingTimer = setTimeout(() =>
@@ -192,14 +194,24 @@ export class BaileysConnection implements WhatsAppConnection
         if (update.qr)
         {
           const expected = this.account?.expectedAddress;
-          if (expected && pairingCode === undefined && !this.paired())
+          if (expected && !pairingCodeRequested && !this.paired())
           {
-            pairingCode = await withBaileysTimeout(
-              socket.requestPairingCode(expected),
-              this.registrationTimeoutMs,
-              "pairing code",
-              this.abort.signal,
-            );
+            pairingCodeRequested = true;
+            try
+            {
+              pairingCode = await withBaileysTimeout(
+                socket.requestPairingCode(expected),
+                this.registrationTimeoutMs,
+                "pairing code",
+                this.abort.signal,
+              );
+            }
+            catch (error)
+            {
+              this.abort.signal.throwIfAborted();
+              // The QR still pairs the account; only the code is missing.
+              this.logger.warn({ event: "pairing_code_failed", failure: describeWhatsAppError(error) });
+            }
           }
           await this.events?.state(
             "AWAITING_PAIRING",

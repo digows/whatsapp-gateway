@@ -402,7 +402,8 @@ bounded deadline, `gateway.pairingTimeoutMs` (default 30 seconds); refreshing a 
 unlimited attempt. `restart()` is explicit.
 An account with an expected number also gets a pairing code: on the socket's first QR the gateway
 asks WhatsApp for one for that number, once per socket, and publishes it with the QR in the
-AWAITING_PAIRING state. The code is a credential: it is never logged, and any later state clears it
+AWAITING_PAIRING state. A failed request (a timeout or WhatsApp's rate limit) is logged as
+`pairing_code_failed` and not repeated on that socket; the QR is published alone and still pairs. The code is a credential: it is never logged, and any later state clears it
 together with the QR. A session is paired once WhatsApp signed its device identity
 (`creds.account`). A pairing code request alone already writes the number into the credentials, so
 an attempt that expires after a request leaves no paired session: the next start registers again

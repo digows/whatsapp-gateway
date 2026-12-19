@@ -106,6 +106,35 @@ test("an expected number gets one pairing code, published with the QR and never 
   }
 });
 
+test("a failed pairing code request leaves the QR published, asks once per socket and never fails the account", async () =>
+{
+  const accountId = randomUUID();
+  await store.registerAccount(accountId, resolved);
+  const { gateway, sockets, lines, drain } = pairingGateway();
+  try
+  {
+    await gateway.start(accountId);
+    const first = sockets[0];
+    assert.ok(first);
+    first.pairingCodeFailure = new Error("rate-overlimit");
+    first.events.emit("connection.update", { qr: "first-qr" });
+    first.events.emit("connection.update", { qr: "rotated-qr" });
+    await drain();
+    assert.deepEqual(first.pairingCodeRequests, [resolved]);
+    const awaiting = await store.account(accountId);
+    assert.equal(awaiting.state, "AWAITING_PAIRING");
+    assert.equal(awaiting.pairingCode, null);
+    assert.match(awaiting.qr ?? "", /^data:image\/png;base64,/u);
+    assert.equal(sockets.length, 1);
+    assert.ok(lines.some(line => line.includes("pairing_code_failed")));
+    assert.ok(lines.every(line => !line.includes("socket_event_failed")));
+  }
+  finally
+  {
+    await gateway.close();
+  }
+});
+
 test("a phone that pairs another number is logged out before CONNECTED, and nothing it receives is kept", async () =>
 {
   const accountId = randomUUID();

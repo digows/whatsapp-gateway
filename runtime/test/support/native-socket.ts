@@ -22,6 +22,8 @@ export class NativeSocketFixture
   /** The numbers a pairing code was requested for, and the code each request returns. */
   readonly pairingCodeRequests: string[] = [];
   pairingCode = "K7QX2M9P";
+  /** When set, a code request fails with it, as WhatsApp's rate-overlimit or a timeout does. */
+  pairingCodeFailure: Error | undefined;
   loggedOut = false;
   closed = false;
   readonly socket: WASocket;
@@ -70,6 +72,7 @@ export class NativeSocketFixture
       requestPairingCode: async (phoneNumber: string) =>
       {
         this.pairingCodeRequests.push(phoneNumber);
+        if (this.pairingCodeFailure) throw this.pairingCodeFailure;
         this.authentication.creds.pairingCode = this.pairingCode;
         this.authentication.creds.me = { id: `${phoneNumber}@s.whatsapp.net`, name: "~" };
         this.events.emit("creds.update", {});
