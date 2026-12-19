@@ -379,3 +379,18 @@ test("a workspace adapter leaves its accounts' clients to their owner when it di
   await adapter.disconnect();
   assert.deepEqual([first.wire.closed, second.wire.closed], [false, false]);
 });
+
+test("a message the account sent into its own chat is observed as its own, while its owner's is not", () =>
+{
+  const { workspaceId, first, adapter } = twoAccounts();
+  const selfChat: InboundMessage = {
+    ...inbound(first, "lembrete"),
+    senderAddress: first.nativeJid,
+    chatAddress: first.nativeJid,
+  };
+  const typed = adapter.parseMessage(observed(workspaceId, first, selfChat));
+  assert.equal(typed.author.isMe, false);
+  const sent = adapter.parseMessage({ ...observed(workspaceId, first, selfChat), direction: "OUTBOUND" });
+  assert.equal(sent.author.isMe, true);
+  assert.equal(sent.author.isBot, true);
+});

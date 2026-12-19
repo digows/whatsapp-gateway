@@ -157,8 +157,10 @@ export class GatewayChatMapping implements
         userId: raw.senderAddress,
         userName: raw.senderDisplayName ?? raw.senderAddress,
         fullName: raw.senderDisplayName ?? raw.senderAddress,
-        isMe: raw.senderAddress === this.nativeJid,
-        isBot: raw.senderAddress === this.nativeJid ? false : "unknown",
+        // The account's own messages are its replies, except in its chat with itself, where its owner writes; the
+        // gateway drops the echo of what the account sent, so a self-chat message that arrives was typed by a person.
+        isMe: raw.senderAddress === this.nativeJid && raw.chatAddress !== this.nativeJid,
+        isBot: raw.senderAddress === this.nativeJid && raw.chatAddress !== this.nativeJid ? false : "unknown",
       },
       metadata: { dateSent: new Date(raw.occurredAt), edited: raw.contentKind === "EDIT" },
     });

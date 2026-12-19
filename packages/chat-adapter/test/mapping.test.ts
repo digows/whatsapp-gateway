@@ -55,7 +55,7 @@ class Operations implements GatewayOperations
     throw new Error("Group fixture is not configured");
   }
 }
-test("actual Chat SDK Message retains self-chat authorship and fetches media only on demand", async () =>
+test("actual Chat SDK Message reads a self-chat message as its owner's and fetches media only on demand", async () =>
 {
   const scope = { workspaceId: randomUUID(), accountId: randomUUID() };
   const operations = new Operations(scope);
@@ -72,8 +72,9 @@ test("actual Chat SDK Message retains self-chat authorship and fetches media onl
     media: { sourceId: "opaque", contentType: "image/jpeg" },
     caption: "action",
   });
-  assert.equal(message.author.isMe, true);
-  assert.equal(message.author.isBot, false);
+  // In the account's chat with itself, its owner writes: the Chat SDK must not skip it as the account's own.
+  assert.equal(message.author.isMe, false);
+  assert.equal(message.author.isBot, "unknown");
   assert.equal(message.raw.contentKind, "IMAGE");
   assert.equal(operations.reads, 0);
   const attachment = message.attachments[0];
@@ -127,4 +128,23 @@ test("SDK contexts canonicalize UUIDs and reject another account's operation res
     new Operations({ ...scope, accountId: randomUUID() }),
   );
   await assert.rejects(mismatched.postWithKey(thread, "message", "scope-mismatch"), /scope/);
+});
+
+test("a message the account itself sends to someone else is still its own", () =>
+{
+  const scope = { workspaceId: randomUUID(), accountId: randomUUID() };
+  const mapping = new GatewayChatMapping(scope, "123@s.whatsapp.net", new Operations(scope));
+  const message = mapping.parseMessage({
+    channel: "WHATSAPP",
+    receivingAddress: "123@s.whatsapp.net",
+    senderAddress: "123@s.whatsapp.net",
+    chatAddress: "456@s.whatsapp.net",
+    mentionsReceiver: false,
+    channelMessageId: "owner-to-third-party",
+    occurredAt: new Date().toISOString(),
+    contentKind: "TEXT",
+    text: "Oi",
+  });
+  assert.equal(message.author.isMe, true);
+  assert.equal(message.author.isBot, false);
 });
