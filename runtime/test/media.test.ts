@@ -77,6 +77,12 @@ class MediaFixture
   objectWrites = 0;
   expired = false;
   stall = false;
+  private sourceStalled: () => void = () => undefined;
+  /** Settles once a stalled source has sent its headers and holds the download open. */
+  readonly stalled = new Promise<void>(resolve =>
+  {
+    this.sourceStalled = resolve;
+  });
   encrypted = Buffer.alloc(0);
   gateway!: Gateway;
   storage!: GatewayStorage;
@@ -103,6 +109,7 @@ class MediaFixture
       if (this.stall)
       {
         response.flushHeaders();
+        this.sourceStalled();
         return;
       }
       response.end(
@@ -847,7 +854,9 @@ test("aborting an opened media download releases the stalled source and its temp
     fixture.stall = true;
     const controller = new AbortController();
     const opening = fixture.gateway.openMedia(fixture.accountId, fixture.sourceId, controller.signal);
-    setTimeout(() => controller.abort(), 50);
+    // Abort once the source holds the download open, not after a timer that may fire before the request reaches it.
+    await fixture.stalled;
+    controller.abort();
     await assert.rejects(opening, error => error instanceof Error && error.name === "AbortError");
     await assertNoResidue(fixture);
     assert.equal(fixture.mediaRequests, 1);
