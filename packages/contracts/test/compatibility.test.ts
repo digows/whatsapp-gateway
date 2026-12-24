@@ -6,6 +6,7 @@ import {
   AccountSchema,
   GatewayAccountResultSchema,
   GatewayCloudEventSchema,
+  GatewayCommandResultSchema,
   GatewayQueryCloudEventSchema,
 } from "../src/index.ts";
 
@@ -112,4 +113,32 @@ test("an account with both keys keeps them, and the HTTP account result reads a 
     false,
     "the reader stays strict about keys no release emits",
   );
+});
+
+test("only a send refused by the daily limit says when to retry, so earlier consumers read every other result", async () =>
+{
+  const fixtures = await releasedFixtures();
+  const command = (release: string, name: string) =>
+  {
+    const event = GatewayCloudEventSchema.parse(
+      fixtures.find(fixture => fixture.release === release && fixture.name === name)?.payload,
+    );
+    if (event.type !== "com.digows.whatsapp.command.updated.v1") throw new Error("Command event required");
+    return event.data;
+  };
+  for (const name of ["command-completed.json", "command-failed.json"])
+  {
+    const released = command("4.5.2", name);
+    // Neither read nor written with a key that a strict 4.5.2 consumer would reject.
+    assert.equal("retryAt" in released, false);
+    assert.equal(
+      GatewayCommandResultSchema.safeParse({ ...released, retryAt: "2026-12-21T00:00:00.000Z" }).success,
+      false,
+    );
+  }
+  const refused = command("4.6.0", "command-refused-daily-limit.json");
+  assert.equal(refused.failure, "DAILY_LIMIT");
+  assert.equal(refused.retryAt, "2026-12-21T00:00:00.000Z");
+  const { retryAt: _retryAt, ...unsaid } = refused;
+  assert.equal(GatewayCommandResultSchema.safeParse(unsaid).success, false);
 });

@@ -54,7 +54,11 @@ export class RemoteFixture
   adapter!: WhatsAppGatewayAdapter;
   private readonly controller = new AbortController();
   private loop: Promise<void> | undefined;
-  async start(engine: "sqlite" | "postgresql", transport: "http" | "redis"): Promise<void>
+  async start(
+    engine: "sqlite" | "postgresql",
+    transport: "http" | "redis",
+    dailyMaximum = 1500,
+  ): Promise<void>
   {
     this.directory = await mkdtemp(join(temporaryRoot!, "gateway-sdk-"));
     const configuration = engine === "sqlite"
@@ -73,6 +77,7 @@ export class RemoteFixture
       minimumDelayMs: 0,
       maximumDelayMs: 0,
       typingDelayMs: 0,
+      dailyMaximum,
     });
     const principal = new GatewayPrincipal("sdk-consumer", [{
       workspaceId: this.workspaceId,

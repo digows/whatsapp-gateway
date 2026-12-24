@@ -69,6 +69,7 @@ export class SqlCommandInbox implements GatewayCommandInbox
         state: "PENDING",
         response: null,
         failure: null,
+        retry_at: null,
         claim_token: null,
         generation: null,
         created_at: new Date().toISOString(),
@@ -154,11 +155,16 @@ export class SqlCommandInbox implements GatewayCommandInbox
   {
     await this.finish(lease, claim, null, GatewayCommandFailureSchema.parse(failure));
   }
+  async refuse(lease: AccountLease, claim: ClaimedGatewayCommand, retryAt: Date): Promise<void>
+  {
+    await this.finish(lease, claim, null, "DAILY_LIMIT", retryAt);
+  }
   private async finish(
     lease: AccountLease,
     claim: ClaimedGatewayCommand,
     response: GatewayCommandResponse | null,
     failure: GatewayCommandFailure | null,
+    retryAt: Date | null = null,
   ): Promise<void>
   {
     await this.store.transaction(async transaction =>
@@ -171,7 +177,9 @@ export class SqlCommandInbox implements GatewayCommandInbox
       const updated = await transaction.updateTable("command").set({
         state: response ? "COMPLETED" : "FAILED",
         response: response ? JSON.stringify(response) : null,
-        failure,
+        // The time to retry is what tells the daily limit from any other failure in the table.
+        failure: failure && "EXECUTION_FAILED",
+        retry_at: retryAt?.toISOString() ?? null,
         claim_token: null,
         generation: null,
       }).where("workspace_id", "=", this.workspaceId).where("account_id", "=", lease.accountId)
@@ -196,6 +204,8 @@ function commandResult(row: Selectable<CommandTable>): GatewayCommandResult
     sequence: row.sequence,
     state: row.state,
     response: jsonValue(row.response),
-    failure: row.failure,
+    ...(row.retry_at === null
+      ? { failure: row.failure }
+      : { failure: "DAILY_LIMIT", retryAt: new Date(row.retry_at).toISOString() }),
   });
 }

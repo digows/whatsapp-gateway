@@ -12,6 +12,7 @@ import { createClient } from "redis";
 import { z } from "zod";
 import {
   assertCorrelation,
+  commandFailure,
   type GatewayRemoteRequest,
   GatewayRemoteRequestError,
   GatewayRemoteRequestSchema,
@@ -179,10 +180,7 @@ export class GatewayRedisClient implements GatewayRemoteWire
             if (event.data.response) this.complete(pending, event.data.response);
             else if (event.data.state === "FAILED")
             {
-              this.rejectRequest(
-                pending.request.requestId,
-                "Gateway command execution failed; inspect its operation key",
-              );
+              this.reject(pending, commandFailure(pending.request, event.data));
             }
           }
           else if (
@@ -207,10 +205,13 @@ export class GatewayRedisClient implements GatewayRemoteWire
   private rejectRequest(requestId: string, message: string): void
   {
     const pending = this.pending.get(requestId);
-    if (!pending) return;
+    if (pending) this.reject(pending, new GatewayRemoteRequestError(pending.request, message));
+  }
+  private reject(pending: PendingResponse, error: GatewayRemoteRequestError): void
+  {
     clearTimeout(pending.timer);
-    this.pending.delete(requestId);
-    pending.reject(new GatewayRemoteRequestError(pending.request, message));
+    this.pending.delete(pending.request.requestId);
+    pending.reject(error);
   }
   private failPending(message: string): void
   {

@@ -19,6 +19,7 @@ export {
 export { GatewayCommandIngress, GatewayCommandWorker } from "./application/command-ingress.ts";
 export { type AccountGrant, GatewayAuthorizationError, GatewayPrincipal } from "./domain/authorization.ts";
 export { type ClaimedGatewayCommand, type GatewayCommandInbox } from "./domain/command-inbox.ts";
+export { DailyLimitReachedError } from "./domain/errors.ts";
 export { SqlCommandInbox } from "./infrastructure/sql/command-inbox.ts";
 
 export { createGatewayOpenApi } from "./infrastructure/http/openapi.ts";

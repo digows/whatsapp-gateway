@@ -97,7 +97,8 @@ Intake does not require a locally owned WhatsApp socket. A `GatewayCommandWorker
 holding the actual exclusive account lease and generation. Only the earliest unfinished command
 can execute; concurrent claims within a generation do not overtake it. Commands are PENDING,
 EXECUTING, COMPLETED or FAILED. Terminal results cannot be overwritten. Failures expose a bounded
-failure code instead of raw provider errors or private native content.
+failure code instead of raw provider errors or private native content: `DAILY_LIMIT` for a send refused by
+the account's daily limit, and `EXECUTION_FAILED` for any other.
 
 A new ownership generation can reclaim interrupted EXECUTING commands; wall-clock age never steals
 work from a live owner. Stale claims cannot commit after ownership changes. A native send accepted
@@ -493,6 +494,16 @@ Per-account durable pacing combines randomized spacing, a rolling send window, f
 a daily ceiling and inactivity reset. Defaults are 1.5–5 seconds spacing, eight per 60 seconds,
 60 on the first day growing by 1.6, seven warm-up days, a 1,500 ceiling and 168 hours inactivity.
 Reservations count attempts conservatively; they do not claim delivered-message totals.
+
+A send that does not fit in what is left of the day, counted in UTC and with every part of the message, is
+refused before anything is reserved: it has no operation, no `operation.updated.v1` event and no effect. Its
+command ends FAILED with `DAILY_LIMIT` and `retryAt`, the start of the next UTC day, and the clients reject it
+with `GatewayDailyLimitError`. The caller keeps the message and sends it from `retryAt` on with the same
+operation key; the gateway does not send it by itself. A send that already has an accepted operation still
+returns it, whatever the day's count.
+
+`retryAt` is present only on that refusal. Consumers before 4.6 reject any key or failure they do not know, and
+one unreadable record stops their stream reader, so every consumer of a gateway is updated before the gateway.
 
 Typing before send has a deadline and finally cleanup. `gateway.typingDelayMs` retains its independent
 pre-send delay. Incoming direct text starts typing after `gateway.initialTypingDelayMs`, a fixed

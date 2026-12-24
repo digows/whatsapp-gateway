@@ -13,7 +13,12 @@ import { SqlGatewayEventLog } from "../../../runtime/src/infrastructure/sql/even
 import { createMastraGatewayExample } from "../examples/mastra.ts";
 import { GatewayEventBusyError, WhatsAppGatewayAdapter } from "../src/adapter.ts";
 import { GatewayRedisEvents } from "../src/redis-client.ts";
-import { GatewayHttpClient, GatewayRemoteClient } from "../src/remote-client.ts";
+import {
+  GatewayDailyLimitError,
+  GatewayHttpClient,
+  GatewayRemoteClient,
+  GatewayRemoteRequestError,
+} from "../src/remote-client.ts";
 import { RemoteFixture } from "./support/remote-fixture.ts";
 const redisUrl = process.env["GATEWAY_TEST_REDIS_URL"];
 
@@ -104,6 +109,72 @@ for (const transport of ["http", "redis"] as const)
 }
 
 if (!redisUrl) throw new Error("Explicit isolated Redis fixture required");
+for (const engine of ["sqlite", "postgresql"] as const)
+{
+  for (const transport of ["http", "redis"] as const)
+  {
+    test(`${engine}/${transport} a send over the daily limit is refused with when to retry, and goes out once then`, async () =>
+    {
+      const fixture = new RemoteFixture();
+      const message = (key: string, text = key) => ({
+        channel: "WHATSAPP" as const,
+        contentKind: "TEXT" as const,
+        senderAddress: "100@s.whatsapp.net",
+        recipientAddress: "200@s.whatsapp.net",
+        idempotencyKey: key,
+        text,
+      });
+      try
+      {
+        await fixture.start(engine, transport, 1);
+        const { accountId, client, socket, workspaceId } = fixture;
+        const sent = await client.send(accountId, message("first"));
+        const midnight = new Date();
+        midnight.setUTCHours(24, 0, 0, 0);
+        for (let attempt = 0; attempt < 2; attempt++)
+        {
+          await assert.rejects(
+            client.send(accountId, message("second")),
+            (error: unknown) =>
+              error instanceof GatewayDailyLimitError && error instanceof GatewayRemoteRequestError
+              && error.retryAt === midnight.toISOString(),
+          );
+        }
+        assert.equal(socket.sent.length, 1);
+        // Nothing was reserved, and what was already sent is still answered.
+        await assert.rejects(client.operation(accountId, "second"));
+        assert.deepEqual(await client.send(accountId, message("first")), sent);
+        const store = fixture.storage.workspace(workspaceId);
+        const events = await new SqlGatewayEventLog(store).after(accountId, 0, 1000);
+        const results = events.flatMap(event =>
+          event.type === "com.digows.whatsapp.command.updated.v1" ? [event.data] : []
+        );
+        const refused = results.filter(result => result.failure === "DAILY_LIMIT");
+        assert.equal(refused.length, 2);
+        for (const result of results) assert.equal("retryAt" in result, refused.includes(result));
+        assert.equal(
+          events.some(event =>
+            event.type === "com.digows.whatsapp.operation.updated.v1" && event.data.key === "second"
+          ),
+          false,
+        );
+        // The day turns.
+        await store.transaction(transaction =>
+          transaction.updateTable("pacing").set({ daily_date: "2000-01-01" })
+            .where("workspace_id", "=", workspaceId).where("account_id", "=", accountId).execute()
+        );
+        const later = await client.send(accountId, message("second"));
+        assert.equal(later.state, "ACCEPTED");
+        assert.deepEqual(await client.send(accountId, message("second")), later);
+        assert.equal(socket.sent.length, 2);
+      }
+      finally
+      {
+        await fixture.close();
+      }
+    });
+  }
+}
 for (const transport of ["http", "redis"] as const)
 {
   test(`group name and group list reach the scoped client over ${transport} and an unknown group fails`, async () =>

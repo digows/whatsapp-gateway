@@ -63,7 +63,13 @@ export interface GatewayStore
     qr?: string,
     pairingCode?: string,
   ): Promise<void>;
-  reserve(lease: AccountLease, message: OutboundMessage, count: number): Promise<SendOperation>;
+  /** Reserves the message's operation, or finds it; a new one that `policy` has no room for today is refused. */
+  reserve(
+    lease: AccountLease,
+    message: OutboundMessage,
+    count: number,
+    policy?: PacingPolicy,
+  ): Promise<SendOperation>;
   save(lease: AccountLease, operation: SendOperation, acceptedPart?: AcceptedOutboundPart): Promise<void>;
   operation(accountId: string, key: string): Promise<OperationResult>;
   readAuthentication(accountId: string, category: string, keyId: string): Promise<string | null>;

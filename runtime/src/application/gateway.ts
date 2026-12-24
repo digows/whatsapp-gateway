@@ -207,7 +207,12 @@ class HostedAccount
   {
     return this.run(async () =>
     {
-      const operation = await this.store.reserve(this.lease, input, outboundPartCount(input));
+      const operation = await this.store.reserve(
+        this.lease,
+        input,
+        outboundPartCount(input),
+        this.configuration,
+      );
       if (!operation.is("PENDING")) return operation.snapshot();
       if (this.quarantined) throw new Error("Account recovery required after UNKNOWN");
       const account = await this.store.account(this.lease.accountId);

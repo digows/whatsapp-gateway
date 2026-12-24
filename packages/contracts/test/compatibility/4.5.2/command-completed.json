@@ -1,0 +1,39 @@
+{
+  "specversion": "1.0",
+  "id": "019b2a10-0000-7000-8000-000000000101",
+  "source": "urn:digows:whatsapp-gateway",
+  "subject": "accounts/019b2a10-0000-7000-8000-000000000002",
+  "time": "2026-12-20T12:00:00.000Z",
+  "datacontenttype": "application/json",
+  "workspaceid": "019b2a10-0000-7000-8000-000000000001",
+  "accountid": "019b2a10-0000-7000-8000-000000000002",
+  "sequence": 8,
+  "type": "com.digows.whatsapp.command.updated.v1",
+  "data": {
+    "workspaceId": "019b2a10-0000-7000-8000-000000000001",
+    "accountId": "019b2a10-0000-7000-8000-000000000002",
+    "requestId": "019b2a10-0000-7000-8000-000000000003",
+    "apiVersion": "1",
+    "sequence": 1,
+    "state": "COMPLETED",
+    "response": {
+      "workspaceId": "019b2a10-0000-7000-8000-000000000001",
+      "accountId": "019b2a10-0000-7000-8000-000000000002",
+      "requestId": "019b2a10-0000-7000-8000-000000000003",
+      "apiVersion": "1",
+      "type": "send",
+      "result": {
+        "workspaceId": "019b2a10-0000-7000-8000-000000000001",
+        "accountId": "019b2a10-0000-7000-8000-000000000002",
+        "key": "reply-1",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "nativeIds": [
+          "3EB0A1"
+        ],
+        "acceptedParts": 1,
+        "state": "ACCEPTED"
+      }
+    },
+    "failure": null
+  }
+}

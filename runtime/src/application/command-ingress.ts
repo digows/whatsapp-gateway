@@ -7,6 +7,7 @@ import {
 } from "@digows/whatsapp-gateway-contracts";
 import type { GatewayPrincipal } from "../domain/authorization.ts";
 import type { GatewayCommandInbox } from "../domain/command-inbox.ts";
+import { DailyLimitReachedError } from "../domain/errors.ts";
 import type { AccountLease } from "../domain/gateway-store.ts";
 
 export class GatewayCommandIngress
@@ -72,8 +73,13 @@ export class GatewayCommandWorker
           break;
       }
     }
-    catch
+    catch (error)
     {
+      if (error instanceof DailyLimitReachedError)
+      {
+        await this.inbox.refuse(lease, claim, error.retryAt);
+        return true;
+      }
       // Lost ownership leaves the claim recoverable. A live owner's execution failure is terminal.
       await this.inbox.fail(lease, claim, "EXECUTION_FAILED");
       return true;

@@ -41,7 +41,8 @@ export const GatewayCommandResponseSchema = z.discriminatedUnion("type", [
 export type GatewayCommandResponse = z.infer<typeof GatewayCommandResponseSchema>;
 export const GatewayCommandStateSchema = z.enum(["PENDING", "EXECUTING", "COMPLETED", "FAILED"]);
 export type GatewayCommandState = z.infer<typeof GatewayCommandStateSchema>;
-export const GatewayCommandFailureSchema = z.enum(["EXECUTION_FAILED"]);
+/** DAILY_LIMIT is a send the account's daily limit refused before any effect; EXECUTION_FAILED is any other failure. */
+export const GatewayCommandFailureSchema = z.enum(["EXECUTION_FAILED", "DAILY_LIMIT"]);
 export type GatewayCommandFailure = z.infer<typeof GatewayCommandFailureSchema>;
 export const GatewayCommandResultSchema = GatewayRequestIdentitySchema.extend({
   apiVersion: z.literal("1"),
@@ -49,12 +50,18 @@ export const GatewayCommandResultSchema = GatewayRequestIdentitySchema.extend({
   state: GatewayCommandStateSchema,
   response: GatewayCommandResponseSchema.nullable(),
   failure: GatewayCommandFailureSchema.nullable(),
+  /**
+   * When a send refused with DAILY_LIMIT can be sent again, with the same operation key. No other result has the key,
+   * not even as null: consumers before 4.6 reject any key they do not know.
+   */
+  retryAt: z.iso.datetime({ offset: true }).optional(),
 }).superRefine((value, context) =>
 {
   const response = value.response;
   if (
     (value.state === "COMPLETED") !== (response !== null)
     || (value.state === "FAILED") !== (value.failure !== null)
+    || (value.failure === "DAILY_LIMIT") !== (value.retryAt !== undefined)
     || (response !== null
       && (response.workspaceId !== value.workspaceId || response.accountId !== value.accountId
         || response.requestId !== value.requestId))

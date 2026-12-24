@@ -252,7 +252,12 @@ export class SqlGatewayStore implements GatewayStore
       }
     });
   }
-  async reserve(lease: AccountLease, message: OutboundMessage, count: number): Promise<SendOperation>
+  async reserve(
+    lease: AccountLease,
+    message: OutboundMessage,
+    count: number,
+    policy?: PacingPolicy,
+  ): Promise<SendOperation>
   {
     const digest = await outboundMessageDigest(message);
     return this.transaction(async transaction =>
@@ -274,6 +279,11 @@ export class SqlGatewayStore implements GatewayStore
         .executeTakeFirst();
       if (!row) throw new GatewayResourceUnavailableError("Operation unavailable");
       if (row.digest !== digest) throw new Error("Operation key has a different payload");
+      // A refusal undoes the reservation with the transaction, so the same key can be sent another day.
+      if (policy && row.state === "PENDING" && row.accepted_parts === 0)
+      {
+        (await this.pacing(transaction, lease, policy)).assertFits(Date.now(), count);
+      }
       const interrupted = row.state === "IN_FLIGHT";
       if (interrupted)
       {
@@ -621,25 +631,33 @@ export class SqlGatewayStore implements GatewayStore
       return reference;
     });
   }
+  private async pacing(
+    transaction: GatewayTransaction,
+    lease: AccountLease,
+    policy: PacingPolicy,
+  ): Promise<AccountPacing>
+  {
+    const row = await transaction.selectFrom("pacing").selectAll().select(
+      sql<string>`cast(daily_date as text)`.as("daily_date"),
+    ).where("workspace_id", "=", this.workspaceId).where("account_id", "=", lease.accountId)
+      .executeTakeFirst();
+    if (!row) throw new Error("Pacing state unavailable");
+    return new AccountPacing({
+      nextSendAt: new Date(row.next_send_at).getTime(),
+      startedAt: new Date(row.started_at).getTime(),
+      lastActiveAt: new Date(row.last_active_at).getTime(),
+      dailyDate: row.daily_date,
+      dailyCount: row.daily_count,
+      recentTimes: z.array(z.number().finite()).parse(jsonValue(row.recent_times)),
+    }, policy);
+  }
   async pace(lease: AccountLease, policy: PacingPolicy): Promise<number>
   {
     return this.transaction(async transaction =>
     {
       await this.assertOwnership(transaction, lease);
-      const row = await transaction.selectFrom("pacing").selectAll().select(
-        sql<string>`cast(daily_date as text)`.as("daily_date"),
-      ).where("workspace_id", "=", this.workspaceId).where("account_id", "=", lease.accountId)
-        .executeTakeFirst();
-      if (!row) throw new Error("Pacing state unavailable");
       const now = Date.now();
-      const pacing = new AccountPacing({
-        nextSendAt: new Date(row.next_send_at).getTime(),
-        startedAt: new Date(row.started_at).getTime(),
-        lastActiveAt: new Date(row.last_active_at).getTime(),
-        dailyDate: row.daily_date,
-        dailyCount: row.daily_count,
-        recentTimes: z.array(z.number().finite()).parse(jsonValue(row.recent_times)),
-      }, policy).reserve(now);
+      const pacing = (await this.pacing(transaction, lease, policy)).reserve(now);
       await transaction.updateTable("pacing").set({
         next_send_at: new Date(pacing.nextSendAt).toISOString(),
         started_at: new Date(pacing.startedAt).toISOString(),

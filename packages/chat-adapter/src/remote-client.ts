@@ -11,6 +11,7 @@ import {
   DesiredAccountSchema,
   GatewayAccountResultSchema,
   type GatewayCommandResponse,
+  type GatewayCommandResult,
   GatewayCommandResultSchema,
   GatewayCommandSchema,
   type GatewayGroupEntry,
@@ -62,6 +63,31 @@ export class GatewayRemoteRequestError extends Error
     super(message);
     this.name = "GatewayRemoteRequestError";
   }
+}
+/**
+ * The account's daily limit refused the send and nothing was sent. The same message, with the same operation key, can
+ * be sent from `retryAt` on. A gateway before 4.6 reports the limit as any other failed command.
+ */
+export class GatewayDailyLimitError extends GatewayRemoteRequestError
+{
+  constructor(request: GatewayRemoteRequest, readonly retryAt: string)
+  {
+    super(request, "Gateway daily send limit reached");
+    this.name = "GatewayDailyLimitError";
+  }
+}
+/** The error a failed command rejects its request with. */
+export function commandFailure(
+  request: GatewayRemoteRequest,
+  result: GatewayCommandResult,
+): GatewayRemoteRequestError
+{
+  return result.retryAt === undefined
+    ? new GatewayRemoteRequestError(
+      request,
+      "Gateway command execution failed; inspect the original operation key before retrying",
+    )
+    : new GatewayDailyLimitError(request, result.retryAt);
 }
 /** Verified media bytes streamed from the gateway; the body errors when it differs from byteSize. */
 export interface GatewayOpenedMedia
@@ -121,10 +147,7 @@ export class GatewayHttpClient implements GatewayRemoteWire
         assertCorrelation(request, result);
         if (result.state === "FAILED")
         {
-          throw new GatewayRemoteRequestError(
-            request,
-            "Gateway command execution failed; inspect the original operation key before retrying",
-          );
+          throw commandFailure(request, result);
         }
         if (result.response)
         {

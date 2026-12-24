@@ -79,7 +79,7 @@ const tenantTables = [
   "stream_cursor",
   "message_snapshot",
 ];
-const schemaVersion = 10;
+const schemaVersion = 11;
 type SqliteDatabase = InstanceType<typeof Database>;
 
 export class GatewayStorage
@@ -287,6 +287,7 @@ export class GatewayStorage
         "state",
         "response",
         "failure",
+        "retry_at",
         "claim_token",
         "generation",
         "created_at",
@@ -609,6 +610,15 @@ export async function migrateGatewayStorage(input: unknown): Promise<void>
         );
         database.transaction(() => database.exec(migration))();
       }
+      const refusalVersion: unknown = database.prepare("SELECT version FROM schema_version").get();
+      if (z.object({ version: z.literal(10) }).safeParse(refusalVersion).success)
+      {
+        const migration = await readFile(
+          new URL("../../../migrations/sqlite/010_daily_limit_refusal.sql", import.meta.url),
+          "utf8",
+        );
+        database.transaction(() => database.exec(migration))();
+      }
       const row: unknown = database.prepare("SELECT version FROM schema_version").get();
       if (z.object({ version: z.literal(schemaVersion) }).safeParse(row).success === false)
       {
@@ -695,6 +705,13 @@ export async function migrateGatewayStorage(input: unknown): Promise<void>
     {
       await connection.query(
         await readFile(new URL("../../../migrations/010_account_registration.sql", import.meta.url), "utf8"),
+      );
+    }
+    const refusalVersion = await connection.query("SELECT version FROM gateway.schema_version");
+    if (refusalVersion.rows.length === 1 && refusalVersion.rows[0]?.version === 10)
+    {
+      await connection.query(
+        await readFile(new URL("../../../migrations/011_daily_limit_refusal.sql", import.meta.url), "utf8"),
       );
     }
     const version = await connection.query("SELECT version FROM gateway.schema_version");

@@ -64,6 +64,7 @@ test("multipart progress preserves the accepted prefix", () =>
   assert.throws(() => operation.accept(1), /UNKNOWN/);
 });
 
+import { DailyLimitReachedError } from "../src/domain/errors.ts";
 import { AccountPacing } from "../src/domain/pacing.ts";
 test("account pacing enforces both the rolling window and first-day quota", () =>
 {
@@ -92,4 +93,14 @@ test("account pacing enforces both the rolling window and first-day quota", () =
   record = new AccountPacing(record, policy).reserve(now, 0);
   assert.equal(record.recentTimes.at(-1), now + 60000);
   assert.throws(() => new AccountPacing(record, policy).reserve(now), /Daily send limit/);
+  const evening = now + 20 * 3600000;
+  assert.throws(
+    () => new AccountPacing(record, policy).assertFits(evening, 1),
+    (error: unknown) =>
+      error instanceof DailyLimitReachedError && error.retryAt.toISOString() === "2026-10-24T00:00:00.000Z",
+  );
+  // The next day, the second, allows four: a message of five parts does not go out in part.
+  const nextDay = now + 24 * 3600000;
+  new AccountPacing(record, policy).assertFits(nextDay, 4);
+  assert.throws(() => new AccountPacing(record, policy).assertFits(nextDay, 5), DailyLimitReachedError);
 });

@@ -6,6 +6,15 @@ export class AccountOwnedError extends Error
     this.name = "AccountOwnedError";
   }
 }
+/** The account cannot send any more today; nothing was reserved or sent. */
+export class DailyLimitReachedError extends Error
+{
+  constructor(readonly retryAt: Date)
+  {
+    super("Daily send limit reached");
+    this.name = "DailyLimitReachedError";
+  }
+}
 export class GatewayConflictError extends Error
 {
   constructor(message: string)

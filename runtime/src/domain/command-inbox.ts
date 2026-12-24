@@ -23,4 +23,6 @@ export interface GatewayCommandInbox
     response: GatewayCommandResponse,
   ): Promise<void>;
   fail(lease: AccountLease, claim: ClaimedGatewayCommand, failure: GatewayCommandFailure): Promise<void>;
+  /** Ends a send that the daily limit refused before any effect. */
+  refuse(lease: AccountLease, claim: ClaimedGatewayCommand, retryAt: Date): Promise<void>;
 }

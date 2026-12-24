@@ -121,7 +121,9 @@ Migrations are explicit and versioned under [runtime/migrations](runtime/migrati
 [workspace file binding](runtime/migrations/sqlite/008_workspace_binding.sql) and the
 [PostgreSQL version marker](runtime/migrations/009_workspace_storage.sql), and schema 10
 [account registration](runtime/migrations/010_account_registration.sql) with its
-[SQLite counterpart](runtime/migrations/sqlite/009_account_registration.sql). Apply them once with an
+[SQLite counterpart](runtime/migrations/sqlite/009_account_registration.sql), and schema 11
+[daily limit refusal](runtime/migrations/011_daily_limit_refusal.sql) with its
+[SQLite counterpart](runtime/migrations/sqlite/010_daily_limit_refusal.sql). Apply them once with an
 administrative configuration, then serve with a restricted runtime configuration. Startup verifies
 the schema without migrating. Backend selection does not convert legacy data or copy it between engines.
 
@@ -249,9 +251,9 @@ and run `pnpm release:check`. After review, push the accepted main commit and cr
 on that exact commit:
 
 ```sh
-git tag -a v4.5.3 <accepted-commit> -m 'WhatsApp Gateway 4.5.3'
+git tag -a v4.6.0 <accepted-commit> -m 'WhatsApp Gateway 4.6.0'
 git push origin main
-git push origin v4.5.3
+git push origin v4.6.0
 ```
 
 The tag workflow rejects mismatched versions, lightweight tags and commits outside main. It runs
@@ -480,12 +482,12 @@ These limits are documented in the [owning use case](docs/use-cases/gateway-core
 
 ### Install the consumer packages
 
-Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.5.3:
+Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.6.0:
 
 ```sh
-gh release download v4.5.3 --repo digows/whatsapp-gateway \
-  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.5.3
-cd gateway-4.5.3
+gh release download v4.6.0 --repo digows/whatsapp-gateway \
+  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.6.0
+cd gateway-4.6.0
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -506,8 +508,8 @@ release checksums above, install the immutable versioned URLs:
 
 ```sh
 pnpm add \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.5.3/digows-whatsapp-gateway-contracts-4.5.3.tgz \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.5.3/digows-chat-adapter-whatsapp-gateway-4.5.3.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.6.0/digows-whatsapp-gateway-contracts-4.6.0.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.6.0/digows-chat-adapter-whatsapp-gateway-4.6.0.tgz \
   chat@4.45.0
 ```
 

@@ -87,6 +87,8 @@ export interface CommandTable
   state: GatewayCommandState;
   response: NullableJsonColumn;
   failure: string | null;
+  /** Set only on a send that the daily limit refused. */
+  retry_at: NullableTimestampColumn;
   claim_token: string | null;
   generation: number | null;
   created_at: TimestampColumn;
