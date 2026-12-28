@@ -330,7 +330,7 @@ export class GatewayRedisTransport
               failure,
             },
           });
-          await this.publishDurably(streams.results, event);
+          await this.publishDurably(streams.results, [event]);
           await this.commands().xAck(streams.commands, configuration.group, message.id);
           consumed++;
           continue;
@@ -407,7 +407,7 @@ export class GatewayRedisTransport
       if (!claim) continue;
       try
       {
-        await this.publishDurably(claim.stream, claim.event);
+        await this.publishDurably(claim.stream, claim.events);
         await this.store.published(claim);
         this.publishIndex = (index + 1) % targets.length;
         return true;
@@ -420,12 +420,15 @@ export class GatewayRedisTransport
     }
     return false;
   }
-  private async publishDurably(stream: string, event: unknown): Promise<void>
+  /** Adds the events in order, then waits once for the disk: Redis may write to it only once a second. */
+  private async publishDurably(stream: string, events: readonly unknown[]): Promise<void>
   {
     if (!this.configuration.enabled) throw new Error("Redis transport is disabled");
-    await this.commands().xAdd(stream, "*", { payload: JSON.stringify(event) });
+    // One time limit covers the whole batch, so it ends before its claim does.
+    const commands = this.commands();
+    for (const event of events) await commands.xAdd(stream, "*", { payload: JSON.stringify(event) });
     const persisted = z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]).parse(
-      await this.commands().sendCommand(["WAITAOF", "1", "0", String(this.configuration.commandTimeoutMs)]),
+      await commands.sendCommand(["WAITAOF", "1", "0", String(this.configuration.commandTimeoutMs)]),
     );
     if (persisted[0] !== 1) throw new Error("Redis publication was not confirmed in local AOF");
   }

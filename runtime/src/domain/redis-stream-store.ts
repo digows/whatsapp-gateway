@@ -10,7 +10,8 @@ export interface ClaimedStreamPublication extends AccountScope
 {
   readonly stream: string;
   readonly token: string;
-  readonly event: GatewayCloudEvent;
+  /** The waiting entries of the stream, in order and at least one. They are published together or claimed again. */
+  readonly events: readonly GatewayCloudEvent[];
 }
 export interface StreamPublicationWork
 {

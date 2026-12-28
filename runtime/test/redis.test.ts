@@ -448,6 +448,156 @@ test("Redis publication retries a committed event ID after local AOF acknowledge
   }
 });
 
+test("Redis publishes the waiting entries of a stream together, in order, up to a limit and with one wait for the disk", async () =>
+{
+  const directory = await mkdtemp(join(temporaryRoot, "gateway-redis-batch-"));
+  const workspaceId = randomUUID();
+  const configuration: StorageConfiguration = {
+    engine: "sqlite",
+    workspaceId,
+    filename: join(directory, "batch.sqlite"),
+    mode: "local",
+  };
+  await migrateGatewayStorage(configuration);
+  const storage = await openGatewayStorage(configuration);
+  const store = storage.workspace(workspaceId);
+  const busy = (await store.createAccount()).accountId;
+  const quiet = (await store.createAccount()).accountId;
+  const prefix = `test:${randomUUID()}`;
+  const principal = new GatewayPrincipal("fixture", [{ workspaceId, accountIds: "*" }]);
+  const bindings = [{ accountId: busy, principal }, { accountId: quiet, principal }];
+  const configured = { enabled: true, url: redisUrl, prefix } as const;
+  let transport = new GatewayRedisTransport(new PublicationCheckpointFailure(store), configured, bindings);
+  const client = createClient({ url: redisUrl, socket: { reconnectStrategy: false } });
+  client.on("error", () => undefined);
+  const inbox = new SqlCommandInbox(store);
+  const queue = async (accountId: string): Promise<void> =>
+  {
+    await inbox.submit({
+      apiVersion: "1",
+      workspaceId,
+      accountId,
+      requestId: randomUUID(),
+      type: "presence",
+      chatAddress: "200@s.whatsapp.net",
+      composing: false,
+    });
+  };
+  const results = async (accountId: string) =>
+    (await client.xRange(gatewayStreamNames(prefix, { workspaceId, accountId }).results, "-", "+") ?? []).map(
+      entry => GatewayCloudEventSchema.parse(JSON.parse(entry.message["payload"]!)),
+    );
+  const diskWaits = async (): Promise<number> =>
+    Number(/cmdstat_waitaof:calls=([0-9]+)/.exec(await client.info("commandstats"))?.[1] ?? 0);
+  try
+  {
+    await client.connect();
+    await transport.start();
+    for (let index = 0; index < 120; index++) await queue(busy);
+    await queue(quiet);
+    const waitsBefore = await diskWaits();
+    await assert.rejects(transport.publishOnce(), /after Redis fsync/);
+    assert.equal(await diskWaits(), waitsBefore + 1);
+    const first = await results(busy);
+    assert.equal(first.length, 100);
+    assert.deepEqual(
+      first.map(event => event.sequence),
+      first.map(event => event.sequence).toSorted((left, right) => left - right),
+    );
+    await transport.close();
+    transport = new GatewayRedisTransport(new SqlRedisStreamStore(store), configured, bindings);
+    await transport.start();
+    assert.equal(await transport.publishOnce(), true);
+    const replayed = await results(busy);
+    assert.deepEqual(replayed.slice(100), first);
+    for (let index = 0; index < 10 && !(await results(quiet)).length; index++) await transport.publishOnce();
+    assert.equal((await results(quiet)).length, 1);
+    assert.equal((await results(busy)).length, 200);
+    for (let index = 0; index < 20 && await transport.publishOnce(); index++)
+    {
+      /* Drain the rest. */
+    }
+    const all = await results(busy);
+    assert.equal(all.length, 220);
+    assert.equal(new Set(all.map(event => event.id)).size, 120);
+    assert.deepEqual(
+      all.slice(100).map(event => event.sequence),
+      Array.from({ length: 120 }, (_, index) => first[0]!.sequence + index),
+    );
+  }
+  finally
+  {
+    await transport.close();
+    if (client.isOpen) await client.close();
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("Redis publishing a batch again never takes an account back to an earlier state", async () =>
+{
+  const directory = await mkdtemp(join(temporaryRoot, "gateway-redis-state-"));
+  const workspaceId = randomUUID();
+  const configuration: StorageConfiguration = {
+    engine: "sqlite",
+    workspaceId,
+    filename: join(directory, "state.sqlite"),
+    mode: "local",
+  };
+  await migrateGatewayStorage(configuration);
+  const storage = await openGatewayStorage(configuration);
+  const store = storage.workspace(workspaceId);
+  const { accountId } = await store.createAccount();
+  const prefix = `test:${randomUUID()}`;
+  const { events } = gatewayStreamNames(prefix, { workspaceId, accountId });
+  const bindings = [{
+    accountId,
+    principal: new GatewayPrincipal("fixture", [{ workspaceId, accountIds: "*" }]),
+  }];
+  const configured = { enabled: true, url: redisUrl, prefix } as const;
+  const client = createClient({ url: redisUrl, socket: { reconnectStrategy: false } });
+  client.on("error", () => undefined);
+  const lease = await store.acquire(accountId);
+  const interrupted = new GatewayRedisTransport(
+    new PublicationCheckpointFailure(store),
+    configured,
+    bindings,
+  );
+  const restarted = new GatewayRedisTransport(new SqlRedisStreamStore(store), configured, bindings);
+  try
+  {
+    await client.connect();
+    await interrupted.start();
+    await store.setState(lease, "LOGGED_OUT");
+    await store.setState(lease, "CONNECTED", "100@s.whatsapp.net");
+    await assert.rejects(async () =>
+    {
+      for (let index = 0; index < 10 && await interrupted.publishOnce(); index++)
+      {
+        /* Reach the publication that is interrupted. */
+      }
+    }, /after Redis fsync/);
+    await restarted.start();
+    for (let index = 0; index < 20 && await restarted.publishOnce(); index++)
+    {
+      /* Publish everything. */
+    }
+    const states = (await client.xRange(events, "-", "+") ?? []).map(entry =>
+      GatewayCloudEventSchema.parse(JSON.parse(entry.message["payload"]!))
+    ).flatMap(event => event.type === "com.digows.whatsapp.account.updated.v1" ? [event.data.state] : []);
+    assert.deepEqual(states, ["LOGGED_OUT", "LOGGED_OUT", "CONNECTED"]);
+  }
+  finally
+  {
+    await interrupted.close();
+    await restarted.close();
+    await lease.release();
+    if (client.isOpen) await client.close();
+    await storage.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("Redis ACKED retention preserves pending and unread command bodies", async () =>
 {
   const directory = await mkdtemp(join(temporaryRoot, "gateway-redis-retention-"));

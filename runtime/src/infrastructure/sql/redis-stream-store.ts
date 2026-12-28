@@ -23,6 +23,8 @@ import { SqlCommandInbox } from "./command-inbox.ts";
 import { appendGatewayEvent } from "./event-log.ts";
 import { type GatewayTransaction, SqlGatewayStore } from "./gateway-store.ts";
 import { jsonValue } from "./tables.ts";
+/** The most events that one publication reads, so a stream with many waiting gives the others their turn. */
+const maximumPublicationEvents = 100;
 export class SqlRedisStreamStore implements RedisStreamStore
 {
   readonly workspaceId: string;
@@ -229,7 +231,7 @@ export class SqlRedisStreamStore implements RedisStreamStore
         "=",
         this.workspaceId,
       ).where("account_id", "=", accountId).where("sequence", ">", cursor.position).orderBy("sequence").limit(
-        100,
+        maximumPublicationEvents,
       ).execute();
       const events = rows.map(row =>
       {
@@ -240,11 +242,15 @@ export class SqlRedisStreamStore implements RedisStreamStore
         ) throw new Error("Stream publication event identity mismatch");
         return event;
       });
-      const candidate = events.find(event =>
+      const waiting = events.filter(event =>
         (event.type === "com.digows.whatsapp.command.updated.v1"
           || event.type === "com.digows.whatsapp.ingress.receipt.v1") === (kind === "results")
       );
-      if (!candidate)
+      // A batch published again must not take an account back to an earlier state, so it ends at the first state in it.
+      const state = waiting.findIndex(event => event.type === "com.digows.whatsapp.account.updated.v1");
+      const batch = state < 0 ? waiting : waiting.slice(0, state + 1);
+      const last = batch.at(-1);
+      if (!last)
       {
         const tail = events.at(-1);
         if (tail)
@@ -265,7 +271,7 @@ export class SqlRedisStreamStore implements RedisStreamStore
       const token = randomUUID();
       await transaction.updateTable("stream_cursor").set({
         claim_token: token,
-        claimed_sequence: candidate.sequence,
+        claimed_sequence: last.sequence,
         lease_until: new Date(now.getTime() + lifetimeMs).toISOString(),
       }).where("workspace_id", "=", this.workspaceId).where("account_id", "=", accountId).where(
         "stream_name",
@@ -274,18 +280,20 @@ export class SqlRedisStreamStore implements RedisStreamStore
       ).execute();
       return {
         advanced: false,
-        claim: { workspaceId: this.workspaceId, accountId, stream, token, event: candidate },
+        claim: { workspaceId: this.workspaceId, accountId, stream, token, events: batch },
       };
     });
   }
   async published(claim: ClaimedStreamPublication): Promise<boolean>
   {
     if (claim.workspaceId !== this.workspaceId) throw new Error("Stream completion scope mismatch");
+    const last = claim.events.at(-1);
+    if (!last) throw new Error("Stream completion has no event");
     return this.store.transaction(async transaction =>
     {
       await this.lockAccount(transaction, claim.accountId);
       const updated = await transaction.updateTable("stream_cursor").set({
-        position: claim.event.sequence,
+        position: last.sequence,
         claim_token: null,
         claimed_sequence: null,
         lease_until: null,
@@ -293,7 +301,7 @@ export class SqlRedisStreamStore implements RedisStreamStore
         "stream_name",
         "=",
         claim.stream,
-      ).where("claim_token", "=", claim.token).where("claimed_sequence", "=", claim.event.sequence)
+      ).where("claim_token", "=", claim.token).where("claimed_sequence", "=", last.sequence)
         .executeTakeFirstOrThrow();
       return updated.numUpdatedRows === 1n;
     });

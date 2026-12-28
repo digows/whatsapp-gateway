@@ -252,11 +252,15 @@ original command/effect key. Missing externally deleted pending payloads raise a
 Intake receipts and command state observations go to `:results`; other public CloudEvents go to
 `:events`. Receipt `status: QUEUED` means intake, separate from a terminal command outcome. Correlate
 scope/request ID, and preserve terminal outcomes rather than regressing them on an older receipt
-snapshot. Each publisher uses an exclusive SQL cursor claim. It sends XADD then
-[WAITAOF](https://redis.io/docs/latest/commands/waitaof/) for local AOF acknowledgement before
-advancing the SQL cursor. A failure between Redis persistence and SQL completion can duplicate the
-same CloudEvent ID, so consumers must deduplicate. Round-robin account/stream scheduling prevents
-one source queue from monopolizing the publisher. SQL history remains available independently.
+snapshot. Each publisher uses an exclusive SQL cursor claim, which takes the waiting entries of one
+stream among its next 100 events. It sends one XADD for each, in order, then one
+[WAITAOF](https://redis.io/docs/latest/commands/waitaof/) for local AOF acknowledgement of them all
+before advancing the SQL cursor past them. With `appendfsync everysec` that wait takes up to about a
+second, so it is made once for a batch and not once for an entry. A failure before SQL completion
+publishes the whole batch again with the same CloudEvent IDs, so consumers must deduplicate. A batch
+ends at the first account state in it, so publishing it again never takes an account back to an earlier
+state. The limit and
+round-robin account/stream scheduling prevent one source queue from monopolizing the publisher. SQL history remains available independently.
 No replicated-Redis failover or exactly-once receiver effect is claimed by local AOF acknowledgement.
 
 A newly registered stream destination starts at the current SQL tail in one account transaction;
