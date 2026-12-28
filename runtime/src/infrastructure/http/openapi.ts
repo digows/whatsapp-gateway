@@ -119,7 +119,7 @@ export function createGatewayOpenApi()
           operationId: "registerAccount",
           parameters: accountParameters,
           description:
-            "Creates the account at runtime to pair only with expectedAddress, the number as WhatsApp resolves it (its JID's user part). Repeating it with the same number returns the account; another number conflicts. Pairing with a different number logs the account out. Enabling it stays a desired-state change.",
+            "Creates the account at runtime to pair only with expectedAddress, the country code and number in digits; a Brazilian mobile pairs with or without its ninth digit. Repeating it with the same number returns the account; another number conflicts. Pairing with a different number logs the account out, with nativeJid telling its last 4 digits as wrong-number:8841. Enabling it stays a desired-state change.",
           requestBody: {
             required: true,
             content: { "application/json": { schema: schemaReference("AccountRegistrationRequest") } },

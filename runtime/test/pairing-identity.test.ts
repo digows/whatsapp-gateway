@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
 import pino from "pino";
 import { Gateway } from "../src/application/gateway.ts";
+import { isSamePhone } from "../src/domain/phone-number.ts";
 import { BaileysConnection } from "../src/infrastructure/baileys/baileys-connection.ts";
 import { PostgresGatewayStore } from "../src/infrastructure/postgres/gateway-store.ts";
 import { NativeSocketFixture } from "./support/native-socket.ts";
@@ -138,7 +139,7 @@ test("a failed pairing code request leaves the QR published, asks once per socke
 test("a phone that pairs another number is logged out before CONNECTED, and nothing it receives is kept", async () =>
 {
   const accountId = randomUUID();
-  // The typed form, not the resolved one: the paired JID differs, which is why a caller resolves the number first.
+  const another = "5511777768841";
   await store.registerAccount(accountId, typed);
   const { gateway, sockets, lines, drain } = pairingGateway();
   try
@@ -149,7 +150,7 @@ test("a phone that pairs another number is logged out before CONNECTED, and noth
     first.events.emit("connection.update", { qr: "qr" });
     await drain();
     assert.deepEqual(first.pairingCodeRequests, [typed]);
-    first.pair(`${resolved}:4@s.whatsapp.net`);
+    first.pair(`${another}:4@s.whatsapp.net`);
     first.update("close", 515);
     await drain();
     const restarted = sockets[1];
@@ -166,17 +167,89 @@ test("a phone that pairs another number is logged out before CONNECTED, and noth
     assert.equal(restarted.loggedOut, true);
     const refused = await store.account(accountId);
     assert.equal(refused.state, "LOGGED_OUT");
-    assert.equal(refused.nativeJid, null);
+    assert.equal(refused.nativeJid, "wrong-number:8841");
     assert.equal(refused.pairingCode, null);
     assert.equal(await store.readAuthentication(accountId, "credentials", "default"), null);
     await assert.rejects(store.native(accountId, "from-another-number"));
     assert.ok(lines.some(line => line.includes("socket_identity_mismatch")));
     assert.ok(lines.every(line => !line.includes("\"CONNECTED\"")));
+    assert.ok(lines.every(line => !line.includes("8841")));
+
+    // The next attempt starts without the other phone's digits.
+    await gateway.stop(accountId);
+    await gateway.start(accountId);
+    const next = await store.account(accountId);
+    assert.equal(next.state, "CONNECTING");
+    assert.equal(next.nativeJid, null);
   }
   finally
   {
     await gateway.close();
   }
+});
+
+test("a Brazilian mobile typed with or without the ninth digit pairs the phone WhatsApp has in the other form", async () =>
+{
+  for (const [expected, paired] of [[typed, resolved], [resolved, typed]] as const)
+  {
+    const accountId = randomUUID();
+    await store.registerAccount(accountId, expected);
+    const { gateway, sockets, drain } = pairingGateway();
+    try
+    {
+      await gateway.start(accountId);
+      sockets[0]?.pair(`${paired}:4@s.whatsapp.net`);
+      sockets[0]?.update("close", 515);
+      await drain();
+      sockets[1]?.update("open");
+      await drain();
+      const connected = await store.account(accountId);
+      assert.equal(connected.state, "CONNECTED");
+      assert.equal(connected.nativeJid, `${paired}@s.whatsapp.net`);
+      assert.equal(sockets[1]?.loggedOut, false);
+    }
+    finally
+    {
+      await gateway.close();
+    }
+  }
+});
+
+test("a phone whose number cannot be read is refused without a wrong-number value", async () =>
+{
+  const accountId = randomUUID();
+  await store.registerAccount(accountId, typed);
+  const { gateway, sockets, drain } = pairingGateway();
+  try
+  {
+    await gateway.start(accountId);
+    sockets[0]?.pair("unreadable");
+    sockets[0]?.update("close", 515);
+    await drain();
+    sockets[1]?.update("open");
+    await drain();
+    assert.equal(sockets[1]?.loggedOut, true);
+    const refused = await store.account(accountId);
+    assert.equal(refused.state, "LOGGED_OUT");
+    assert.equal(refused.nativeJid, null);
+  }
+  finally
+  {
+    await gateway.close();
+  }
+});
+
+test("only the ninth digit of a Brazilian mobile is ignored", () =>
+{
+  assert.equal(isSamePhone("5511999998888", "551199998888"), true);
+  assert.equal(isSamePhone("551177778888", "5511977778888"), false);
+  // A landline and the mobile that has a 9 before the same digits.
+  assert.equal(isSamePhone("551133334444", "5511933334444"), false);
+  assert.equal(isSamePhone("5511999998888", "5521999998888"), false);
+  assert.equal(isSamePhone("5511999998888", "5511999998887"), false);
+  // Another country's numbers of the same length.
+  assert.equal(isSamePhone("4411999998888", "441199998888"), false);
+  assert.equal(isSamePhone("", "551199998888"), false);
 });
 
 test("a pairing code request alone is not a pairing: the next start registers again instead of logging in", async () =>

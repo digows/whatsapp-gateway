@@ -9,6 +9,7 @@ import {
   InboundMessageSchema,
   type MessageReference,
   type OutboundMessage,
+  wrongNumberPrefix,
 } from "@digows/whatsapp-gateway-contracts";
 import makeWASocket, {
   type AuthenticationState,
@@ -32,6 +33,7 @@ import type { ConnectionEvents, PreparedWhatsAppSend, WhatsAppConnection } from 
 import { describeWhatsAppError } from "../../domain/error-details.ts";
 import { type AccountLease, type GatewayStore } from "../../domain/gateway-store.ts";
 import type { IMediaRepository } from "../../domain/media-storage.ts";
+import { isSamePhone } from "../../domain/phone-number.ts";
 import { BaileysAuthenticationStore } from "./baileys-authentication-store.ts";
 import { lookupNativeContact } from "./baileys-contact-registration.ts";
 import {
@@ -229,9 +231,10 @@ export class BaileysConnection implements WhatsAppConnection
           if (!id) throw new Error("Connected WhatsApp identity unavailable");
           const connected = jidNormalizedUser(id);
           const expected = this.account?.expectedAddress;
-          if (expected && jidDecode(connected)?.user !== expected)
+          const paired = jidDecode(connected)?.user ?? "";
+          if (expected && !isSamePhone(paired, expected))
           {
-            await this.refuseIdentity(socket);
+            await this.refuseIdentity(socket, paired);
             return;
           }
           await this.authenticationStore.saveCredentials();
@@ -334,9 +337,10 @@ export class BaileysConnection implements WhatsAppConnection
   }
   /**
    * The phone paired a number other than the account's expected one: the device is unlinked from it, its
-   * credentials cleared and the account logged out, before anything from that number is handled.
+   * credentials cleared and the account logged out, before anything from that number is handled. Only the last 4
+   * digits of that number are told, never logged.
    */
-  private async refuseIdentity(socket: WASocket): Promise<void>
+  private async refuseIdentity(socket: WASocket, paired: string): Promise<void>
   {
     this.logger.warn({ event: "socket_identity_mismatch" });
     this.stopped = true;
@@ -355,7 +359,7 @@ export class BaileysConnection implements WhatsAppConnection
       await closeBaileysSocket(socket, 15000).catch(() => undefined);
     }
     await this.authenticationStore.clear();
-    await this.events?.state("LOGGED_OUT");
+    await this.events?.state("LOGGED_OUT", paired ? `${wrongNumberPrefix}${paired.slice(-4)}` : undefined);
   }
   private async expirePairing(socket: WASocket): Promise<void>
   {

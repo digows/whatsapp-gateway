@@ -148,7 +148,8 @@ export class GatewayHttpClient implements GatewayRemoteWire
     }
   }
   /**
-   * Registers the account at runtime to pair only with `expectedAddress`, the number as WhatsApp resolves it.
+   * Registers the account at runtime to pair only with `expectedAddress`, the number in digits.
+   * A Brazilian mobile pairs with or without its ninth digit.
    * Repeating it with the same number returns the account; another number fails with a 409 status.
    */
   async registerAccount(scope: AccountScope, expectedAddress: string): Promise<Account>

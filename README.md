@@ -151,9 +151,9 @@ Redis and webhook loops. An omitted account `enabled` leaves its recorded intent
 explicit value updates it only when different. To authorize a fresh pairing attempt, use a new CAS
 revision through `/desired`; restarting the process does not manufacture new pairing intent.
 Read QR/account state through the authenticated scoped API. An account can also be registered at
-runtime with `PUT /v1/accounts/{workspaceId}/{accountId}` and an `expectedAddress`, the number as
-WhatsApp resolves it; it then pairs only with that number, by QR or by the pairing code its state
-publishes, and pairing another number logs it out. Enable it through `/desired` as above. Raise
+runtime with `PUT /v1/accounts/{workspaceId}/{accountId}` and an `expectedAddress`, the number in
+digits; it then pairs only with that number, by QR or by the pairing code its state publishes, and
+pairing another number logs it out. A Brazilian mobile pairs with or without its ninth digit. Enable it through `/desired` as above. Raise
 `gateway.pairingTimeoutMs` (default 30000) to leave time for typing a pairing code. The default
 direct media mode needs no object store. Optional S3-compatible configuration uses the same limits as the core.
 

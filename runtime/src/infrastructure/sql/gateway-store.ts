@@ -15,6 +15,7 @@ import {
   type OutboundMessage,
   outboundMessageDigest,
   type SessionState,
+  wrongNumberPrefix,
 } from "@digows/whatsapp-gateway-contracts";
 import { type Selectable, sql, type Transaction } from "kysely";
 import { createHash, randomUUID } from "node:crypto";
@@ -230,7 +231,11 @@ export class SqlGatewayStore implements GatewayStore
       ).where("id", "=", lease.accountId).executeTakeFirstOrThrow();
       const updated = await transaction.updateTable("account").set({
         state,
-        native_jid: nativeJid ?? sql`native_jid`,
+        // Another phone's digits last only until the next attempt starts.
+        native_jid: nativeJid
+          ?? (state === "CONNECTING" && previous.native_jid?.startsWith(wrongNumberPrefix)
+            ? null
+            : sql`native_jid`),
         qr: qr ?? null,
         pairing_code: pairingCode ?? null,
       }).where("workspace_id", "=", this.workspaceId).where("id", "=", lease.accountId).returningAll()

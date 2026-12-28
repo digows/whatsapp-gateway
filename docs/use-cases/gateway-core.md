@@ -396,10 +396,11 @@ implemented; Redis Streams publication runs independently of the session coordin
 
 `store.createAccount()` creates a scoped account without starting WhatsApp.
 `store.registerAccount(accountId, expectedAddress)` does the same for an account created at runtime
-that must pair only with one number. `expectedAddress` is that number as WhatsApp resolves it: its
-JID's user part, country code and number in digits. A typed number can differ from it (Brazilian
-mobiles often resolve without the ninth digit), so a caller resolves it first through a registered
-account's contact lookup. Repeating the registration with the same number returns the account;
+that must pair only with one number. `expectedAddress` is that number, country code and number in
+digits. WhatsApp keeps the Brazilian mobiles created before the ninth digit without it, so such a number
+is accepted in either form, except one whose eight digits start with 7, which must be given exactly as
+WhatsApp has it; `nativeJid` has the form of WhatsApp once connected. The pairing code is
+requested for the number as given. Repeating the registration with the same number returns the account;
 another number is a conflict. Configured accounts have no expected number.
 `Gateway.start()` acquires exclusive account ownership and advances the ownership
 generation (a dedicated advisory-lock connection in PostgreSQL; a local lease under SQLite file
@@ -421,7 +422,9 @@ instead of logging in, and restore leaves it alone.
 When the socket opens, an account with an expected number compares the paired number with it before
 CONNECTED and before any message is handled. A different number unlinks the device from that phone
 (`logout`), clears the credentials and ends LOGGED_OUT, which blocks the revision like a revoked
-session; nothing received from that number is kept, and the state carries no further reason.
+session; nothing received from that number is kept. In that state `nativeJid` is `wrong-number:` and the
+last 4 digits of the refused number, such as `wrong-number:8841`, until the next attempt starts. The whole
+number is never kept, published or logged.
 Authentication/Signal writes are serialized and generation checked. A successful scan followed by
 native restart-required (515) recreates the socket using the saved identity even when Baileys'
 `registered` flag remains false. Logout (401) clears revoked authentication. Other paired closes

@@ -20,14 +20,22 @@ export type SessionState = z.infer<typeof SessionStateSchema>;
 export const OperationStateSchema = z.enum(["PENDING", "IN_FLIGHT", "ACCEPTED", "FAILED", "UNKNOWN"]);
 export type OperationState = z.infer<typeof OperationStateSchema>;
 /**
- * The phone number an account must pair with, as WhatsApp resolves it: its JID's user part, the country code and
- * number in digits, without a plus sign. Resolve a typed number through a registered account's contact lookup first,
- * since WhatsApp may resolve it to another form.
+ * The phone number an account must pair with: country code and number in digits, without a plus sign. A Brazilian
+ * mobile is accepted with or without its ninth digit, except one whose eight digits start with 7: that one must be
+ * given exactly as WhatsApp has it. The pairing code is requested for the number as given.
  */
 export const ExpectedAddressSchema = z.string().regex(/^[1-9][0-9]{7,14}$/u);
+/**
+ * What an account's `nativeJid` carries, in a LOGGED_OUT state only, when the phone that paired is not the expected
+ * one: this prefix and the last 4 digits of that phone's number, such as `wrong-number:8841`. It is not an address.
+ * The whole number is never kept or published, and the next pairing attempt clears it. A refused phone whose number
+ * could not be read has no such value.
+ */
+export const wrongNumberPrefix = "wrong-number:";
 export const AccountSchema = AccountScopeSchema.extend({
   state: SessionStateSchema,
   generation: z.number().int().nonnegative(),
+  /** The paired number's address, or the `wrongNumberPrefix` form when another phone was refused. */
   nativeJid: z.string().min(1).nullable(),
   qr: z.string().min(1).nullable(),
   /**
