@@ -126,7 +126,7 @@ Migrations are explicit and versioned under [runtime/migrations](runtime/migrati
 [SQLite counterpart](runtime/migrations/sqlite/010_daily_limit_refusal.sql). Apply them once with an
 administrative configuration, then serve with a restricted runtime configuration. Startup verifies
 the schema without migrating. `migrate-down` returns the storage to the previous schema before going back to 4.5; see
-[the 4.6.1 notes](docs/releases/4.6.1.md). Backend selection does not convert legacy data or copy it between engines.
+[the 4.6.2 notes](docs/releases/4.6.2.md). Backend selection does not convert legacy data or copy it between engines.
 
 The operator SQLite configuration now requires `storage.directory`; the old global `storage.filename`
 configuration is rejected. The CLI migrates/verifies every configured workspace file. PostgreSQL
@@ -252,9 +252,9 @@ and run `pnpm release:check`. After review, push the accepted main commit and cr
 on that exact commit:
 
 ```sh
-git tag -a v4.6.1 <accepted-commit> -m 'WhatsApp Gateway 4.6.1'
+git tag -a v4.6.2 <accepted-commit> -m 'WhatsApp Gateway 4.6.2'
 git push origin main
-git push origin v4.6.1
+git push origin v4.6.2
 ```
 
 The tag workflow rejects mismatched versions, lightweight tags and commits outside main. It runs
@@ -483,12 +483,12 @@ These limits are documented in the [owning use case](docs/use-cases/gateway-core
 
 ### Install the consumer packages
 
-Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.6.1:
+Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.6.2:
 
 ```sh
-gh release download v4.6.1 --repo digows/whatsapp-gateway \
-  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.6.1
-cd gateway-4.6.1
+gh release download v4.6.2 --repo digows/whatsapp-gateway \
+  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.6.2
+cd gateway-4.6.2
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -509,8 +509,8 @@ release checksums above, install the immutable versioned URLs:
 
 ```sh
 pnpm add \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.6.1/digows-whatsapp-gateway-contracts-4.6.1.tgz \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.6.1/digows-chat-adapter-whatsapp-gateway-4.6.1.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.6.2/digows-whatsapp-gateway-contracts-4.6.2.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.6.2/digows-chat-adapter-whatsapp-gateway-4.6.2.tgz \
   chat@4.45.0
 ```
 
