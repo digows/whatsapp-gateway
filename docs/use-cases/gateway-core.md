@@ -545,7 +545,11 @@ separately and deduplicate repeated observations.
 Known preparation failures are explicit, retain FAILED and any accepted prefix, and do not trigger
 a new send. A caller may inspect the original failure; this increment supplies no automatic retry
 loop or fresh-key substitution. Before external dispatch,
-IN_FLIGHT is durably recorded. A timeout, interrupted dispatched operation or lost confirmation
+IN_FLIGHT is durably recorded. A send to a group reads what WhatsApp says of the group during preparation and
+gives it to Baileys, which would otherwise ask in the middle of the send. A group that cannot be read, or that the
+account is not in, is therefore a preparation failure: nothing is sent, the command ends FAILED with
+`EXECUTION_FAILED` and the account stays connected. The log line `group_send_refused` tells the two apart with
+`NOT_IN_GROUP` and `GROUP_UNAVAILABLE`. A timeout, interrupted dispatched operation or lost confirmation
 leaves UNKNOWN. A replay never resets UNKNOWN into PENDING. The socket is quarantined after
 ambiguous sends. A replacement owner recovers interrupted IN_FLIGHT work as UNKNOWN. An already
 accepted prefix of an album is never resent as a new parent/part.

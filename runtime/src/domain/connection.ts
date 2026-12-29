@@ -9,7 +9,7 @@ import type {
   OutboundMessage,
   SessionState,
 } from "@digows/whatsapp-gateway-contracts";
-import type { AnyMessageContent, MiscMessageGenerationOptions } from "baileys";
+import type { AnyMessageContent, GroupMetadata, MiscMessageGenerationOptions } from "baileys";
 import type { WhatsAppSendReceipt } from "./accepted-outbound-part.ts";
 
 export interface PreparedWhatsAppSend
@@ -17,6 +17,8 @@ export interface PreparedWhatsAppSend
   readonly recipientAddress: string;
   readonly content: AnyMessageContent;
   readonly options: MiscMessageGenerationOptions;
+  /** What WhatsApp says of the group this goes to, read before the send so that it needs no answer once it started. */
+  readonly groupMetadata?: GroupMetadata;
 }
 
 export interface ConnectionEvents

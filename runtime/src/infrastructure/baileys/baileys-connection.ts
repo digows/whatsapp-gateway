@@ -16,6 +16,7 @@ import makeWASocket, {
   type AuthenticationState,
   BufferJSON,
   DisconnectReason,
+  type GroupMetadata,
   isJidBroadcast,
   isJidGroup,
   isJidNewsletter,
@@ -32,6 +33,7 @@ import { z } from "zod";
 import type { WhatsAppSendReceipt } from "../../domain/accepted-outbound-part.ts";
 import type { ConnectionEvents, PreparedWhatsAppSend, WhatsAppConnection } from "../../domain/connection.ts";
 import { describeWhatsAppError } from "../../domain/error-details.ts";
+import { NotInGroupError } from "../../domain/errors.ts";
 import { type AccountLease, type GatewayStore } from "../../domain/gateway-store.ts";
 import type { IMediaRepository } from "../../domain/media-storage.ts";
 import { isSamePhone } from "../../domain/phone-number.ts";
@@ -72,6 +74,8 @@ export class BaileysConnection implements WhatsAppConnection
   private account: Account | undefined;
   private events: ConnectionEvents | undefined;
   private queue: Promise<void> = Promise.resolve();
+  /** The send in progress; an account sends one message at a time. */
+  private sending: PreparedWhatsAppSend | undefined;
   private failure: unknown;
   private stopped = true;
   private abort = new AbortController();
@@ -144,6 +148,9 @@ export class BaileysConnection implements WhatsAppConnection
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
       getMessage: async key => this.cache.read(key),
+      // Without it, Baileys asks WhatsApp in the middle of the send, where a failure leaves the outcome unknown.
+      cachedGroupMetadata: async chatAddress =>
+        this.sending?.recipientAddress === chatAddress ? this.sending.groupMetadata : undefined,
     });
   }
   async unlink(): Promise<Exclude<DeviceRemoval, "UNLINK_FAILED">>
@@ -567,6 +574,7 @@ export class BaileysConnection implements WhatsAppConnection
       && await this.recipient(message.quotedMessage.chatAddress)
         !== recipientJid
     ) throw new Error("Quote chat differs from recipient");
+    const groupMetadata = isJidGroup(recipientJid) ? await this.recipientGroup(recipientJid) : undefined;
     const prepared = await prepareOutboundContent(message, {
       media: this.media,
       recipientJid,
@@ -578,7 +586,26 @@ export class BaileysConnection implements WhatsAppConnection
       recipientAddress: prepared.recipientAddress,
       content: prepared.content,
       options: { ...prepared.options, messageId: nativeId },
+      ...(groupMetadata === undefined ? {} : { groupMetadata }),
     };
+  }
+  /** Fails, before anything is sent, when WhatsApp does not describe the group a message goes to. */
+  private async recipientGroup(chatAddress: string): Promise<GroupMetadata>
+  {
+    try
+    {
+      return await this.groupMetadata(chatAddress);
+    }
+    catch (error)
+    {
+      const notInGroup = isForbidden(error);
+      this.logger.warn({
+        event: "group_send_refused",
+        reason: notInGroup ? "NOT_IN_GROUP" : "GROUP_UNAVAILABLE",
+        failure: describeWhatsAppError(error),
+      });
+      throw notInGroup ? new NotInGroupError({ cause: error }) : error;
+    }
   }
   private async quote(reference: MessageReference): Promise<WAMessage>
   {
@@ -652,18 +679,21 @@ export class BaileysConnection implements WhatsAppConnection
   async readGroupName(chatAddress: string): Promise<string>
   {
     if (!/^[0-9]+(?:-[0-9]+)?@g\.us$/u.test(chatAddress)) throw new Error("WhatsApp group address invalid");
+    return (await this.groupMetadata(chatAddress)).subject;
+  }
+  private async groupMetadata(chatAddress: string): Promise<GroupMetadata>
+  {
     const socket = this.socket;
     if (!socket || this.stopped || !this.lease.alive || !this.paired())
     {
       throw new Error("WhatsApp socket unavailable");
     }
-    const metadata = await withBaileysTimeout(
+    return withBaileysTimeout(
       socket.groupMetadata(chatAddress),
       this.registrationTimeoutMs,
       "group metadata",
       this.abort.signal,
     );
-    return metadata.subject;
   }
 
   async listGroups(): Promise<readonly GatewayGroupEntry[]>
@@ -688,6 +718,7 @@ export class BaileysConnection implements WhatsAppConnection
   {
     const socket = this.socket;
     if (!socket || !this.lease.alive || this.stopped) throw new Error("WhatsApp socket unavailable");
+    this.sending = prepared;
     const pending = socket.sendMessage(prepared.recipientAddress, prepared.content, prepared.options);
     let interrupted: (() => void) | undefined;
     try
@@ -717,6 +748,7 @@ export class BaileysConnection implements WhatsAppConnection
     }
     finally
     {
+      this.sending = undefined;
       if (interrupted) this.abort.signal.removeEventListener("abort", interrupted);
     }
   }
@@ -752,6 +784,11 @@ export class BaileysConnection implements WhatsAppConnection
     await this.queue;
     if (this.failure) throw this.failure;
   }
+}
+/** Baileys carries WhatsApp's error code in `data`; for a group, 403 means that the account is not in it. */
+function isForbidden(error: unknown): boolean
+{
+  return typeof error === "object" && error !== null && "data" in error && error.data === 403;
 }
 function disconnectCode(error: unknown): number | undefined
 {

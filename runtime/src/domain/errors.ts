@@ -15,6 +15,15 @@ export class DailyLimitReachedError extends Error
     this.name = "DailyLimitReachedError";
   }
 }
+/** WhatsApp answers that the account does not take part in the group; nothing was sent to it. */
+export class NotInGroupError extends Error
+{
+  constructor(options?: ErrorOptions)
+  {
+    super("Account does not take part in the group", options);
+    this.name = "NotInGroupError";
+  }
+}
 export class GatewayConflictError extends Error
 {
   constructor(message: string)
