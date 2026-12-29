@@ -138,7 +138,7 @@ export function createGatewayOpenApi()
           operationId: "removeAccount",
           parameters: accountParameters,
           description:
-            "Removes an account that is off: unlinks its device from WhatsApp and erases its data, Redis streams and stored media. It can take over a minute, because it connects to WhatsApp first. Repeating it is safe and finishes a removal that failed; an account the gateway does not have answers 200 with NOT_LINKED. The account identifier must not be used again.",
+            "Removes an account that is off: unlinks its device from WhatsApp and erases its data, Redis streams and stored media. It can take over a minute, because it connects to WhatsApp first. Repeating it is safe and finishes a removal that failed; an account the gateway does not have answers 200 with NOT_LINKED. The same account identifier can be registered again only after this answers 200.",
           responses: {
             "200": jsonResponse(
               "Account erased, and what became of its linked device",
