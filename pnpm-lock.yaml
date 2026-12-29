@@ -240,8 +240,8 @@ importers:
         specifier: workspace:*
         version: link:../packages/contracts
       baileys:
-        specifier: https://github.com/digows/baileys/releases/download/digows-7.0.0-rc14-interactive.1/baileys-digows-7.0.0-rc14-interactive.1.tgz
-        version: https://github.com/digows/baileys/releases/download/digows-7.0.0-rc14-interactive.1/baileys-digows-7.0.0-rc14-interactive.1.tgz(sharp@0.35.5(@types/node@26.5.1))
+        specifier: https://github.com/digows/baileys/releases/download/digows-7.0.0-rc14-dispatch.1/baileys-digows-7.0.0-rc14-dispatch.1.tgz
+        version: https://github.com/digows/baileys/releases/download/digows-7.0.0-rc14-dispatch.1/baileys-digows-7.0.0-rc14-dispatch.1.tgz(sharp@0.35.5(@types/node@26.5.1))
       better-sqlite3:
         specifier: 13.0.3
         version: 13.0.3
@@ -1309,8 +1309,8 @@ packages:
   bail@2.0.2:
     resolution: {integrity: sha512-0xO6mYd7JB2YesxDKplafRpsiOzPt9V02ddPCLbY1xYGPOX24NTyN50qnUxgCPcSoYMhKpAuBTjQoRZCAkUDRw==}
 
-  baileys@https://github.com/digows/baileys/releases/download/digows-7.0.0-rc14-interactive.1/baileys-digows-7.0.0-rc14-interactive.1.tgz:
-    resolution: {integrity: sha512-oPrHFPtXX1Ndldxz6tHpjNGJnXE4QzDT1rDpsT8MM4DtJ77NmLDZL/q7X7kPREf0iWWkP1brbRuQjwsZqqWa2Q==, tarball: https://github.com/digows/baileys/releases/download/digows-7.0.0-rc14-interactive.1/baileys-digows-7.0.0-rc14-interactive.1.tgz}
+  baileys@https://github.com/digows/baileys/releases/download/digows-7.0.0-rc14-dispatch.1/baileys-digows-7.0.0-rc14-dispatch.1.tgz:
+    resolution: {integrity: sha512-GpGMaI02uaDUvjaKhfd04OhJ1GeLNWeZCjLP9HlcaBUgajsQCKiLSV1QFVyVvOZGhfNrjcSlJPmclySNY2JZtQ==, tarball: https://github.com/digows/baileys/releases/download/digows-7.0.0-rc14-dispatch.1/baileys-digows-7.0.0-rc14-dispatch.1.tgz}
     version: 7.0.0-rc14
     engines: {node: '>=20.0.0'}
     peerDependencies:
@@ -3619,7 +3619,7 @@ snapshots:
 
   bail@2.0.2: {}
 
-  baileys@https://github.com/digows/baileys/releases/download/digows-7.0.0-rc14-interactive.1/baileys-digows-7.0.0-rc14-interactive.1.tgz(sharp@0.35.5(@types/node@26.5.1)):
+  baileys@https://github.com/digows/baileys/releases/download/digows-7.0.0-rc14-dispatch.1/baileys-digows-7.0.0-rc14-dispatch.1.tgz(sharp@0.35.5(@types/node@26.5.1)):
     dependencies:
       '@cacheable/node-cache': 1.7.6
       '@hapi/boom': 9.1.4

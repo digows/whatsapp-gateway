@@ -29,6 +29,7 @@ import { decodeWhatsAppMediaSource, type WhatsAppMediaSourceIdentity } from "../
 import type { IMediaRepository } from "../domain/media-storage.ts";
 import type { OpenedMedia } from "../domain/media-stream.ts";
 import { outboundPartCount } from "../domain/outbound-parts.ts";
+import { SendAttempt } from "../domain/send-attempt.ts";
 import { SendOperation } from "../domain/send-operation.ts";
 import { BaileysMediaRepository } from "../infrastructure/baileys/baileys-media-repository.ts";
 import {
@@ -255,12 +256,12 @@ class HostedAccount
           if (this.controller.signal.aborted) throw new Error("Account is stopping");
           operation.dispatch(index);
           await this.store.save(this.lease, operation);
+          const attempt = new SendAttempt();
+          const sending = this.connection.send(prepared, attempt);
           try
           {
-            const receipt = await bounded(
-              this.connection.send(prepared),
-              this.configuration.sendTimeoutMs,
-            );
+            const receipt = await bounded(sending, this.configuration.sendTimeoutMs);
+            attempt.dispatch();
             const accepted = SendOperation.restore(operation.snapshot());
             accepted.accept(index);
             await this.store.save(this.lease, accepted, {
@@ -274,7 +275,25 @@ class HostedAccount
           }
           catch (error)
           {
-            if (operation.is("IN_FLIGHT"))
+            if (operation.is("IN_FLIGHT") && attempt.cancel())
+            {
+              operation.notSent();
+              const context = {
+                accountId: this.lease.accountId,
+                operationKeyDigest: createHash("sha256").update(operation.key).digest("hex"),
+              };
+              const timedOut = error instanceof SendTimeoutError;
+              this.logger.warn({ event: "gateway_send_not_sent", ...context, timedOut });
+              // Baileys may still be waiting for WhatsApp; the cancelled attempt stops it before it writes.
+              if (timedOut)
+              {
+                void sending.catch(() =>
+                  this.logger.info({ event: "gateway_cancelled_send_ended", ...context })
+                );
+              }
+              if (this.lease.alive) await this.store.save(this.lease, operation);
+            }
+            else if (operation.is("IN_FLIGHT"))
             {
               operation.unknown();
               this.quarantined = true;
@@ -680,6 +699,13 @@ function abortWith<Stream extends Readable>(stream: Stream, signal: AbortSignal 
   stream.once("close", () => signal.removeEventListener("abort", abort));
   return stream;
 }
+class SendTimeoutError extends Error
+{
+  constructor()
+  {
+    super("WhatsApp did not finish the send in time");
+  }
+}
 async function bounded<Value>(promise: Promise<Value>, timeoutMs: number): Promise<Value>
 {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -689,7 +715,7 @@ async function bounded<Value>(promise: Promise<Value>, timeoutMs: number): Promi
       promise,
       new Promise<never>((_resolve, reject) =>
       {
-        timer = setTimeout(() => reject(new Error("WhatsApp send outcome UNKNOWN")), timeoutMs);
+        timer = setTimeout(() => reject(new SendTimeoutError()), timeoutMs);
       }),
     ]);
   }

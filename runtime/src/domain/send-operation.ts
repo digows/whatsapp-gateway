@@ -82,6 +82,12 @@ export class SendOperation implements OperationResult
     if (this.state !== "PENDING") throw new Error(`Cannot fail preparation in ${this.state}`);
     this.currentState = "FAILED";
   }
+  /** Ends a dispatched operation whose current part is sure not to have left. */
+  notSent(): void
+  {
+    if (this.state !== "IN_FLIGHT") throw new Error(`Cannot end operation as not sent in ${this.state}`);
+    this.currentState = "FAILED";
+  }
   unknown(): void
   {
     if (this.state !== "IN_FLIGHT") throw new Error("Only a dispatched operation can become UNKNOWN");

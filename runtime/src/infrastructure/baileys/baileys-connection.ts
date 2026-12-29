@@ -37,6 +37,7 @@ import { NotInGroupError } from "../../domain/errors.ts";
 import { type AccountLease, type GatewayStore } from "../../domain/gateway-store.ts";
 import type { IMediaRepository } from "../../domain/media-storage.ts";
 import { isSamePhone } from "../../domain/phone-number.ts";
+import type { SendAttempt } from "../../domain/send-attempt.ts";
 import { BaileysAuthenticationStore } from "./baileys-authentication-store.ts";
 import { lookupNativeContact } from "./baileys-contact-registration.ts";
 import {
@@ -714,12 +715,15 @@ export class BaileysConnection implements WhatsAppConnection
     ).sort((left, right) => left.chatAddress.localeCompare(right.chatAddress));
   }
 
-  async send(prepared: PreparedWhatsAppSend): Promise<WhatsAppSendReceipt>
+  async send(prepared: PreparedWhatsAppSend, attempt: SendAttempt): Promise<WhatsAppSendReceipt>
   {
     const socket = this.socket;
     if (!socket || !this.lease.alive || this.stopped) throw new Error("WhatsApp socket unavailable");
     this.sending = prepared;
-    const pending = socket.sendMessage(prepared.recipientAddress, prepared.content, prepared.options);
+    const pending = socket.sendMessage(prepared.recipientAddress, prepared.content, {
+      ...prepared.options,
+      onDispatch: () => attempt.dispatch(),
+    });
     let interrupted: (() => void) | undefined;
     try
     {
@@ -748,7 +752,8 @@ export class BaileysConnection implements WhatsAppConnection
     }
     finally
     {
-      this.sending = undefined;
+      // A cancelled send can end after the next one started.
+      if (this.sending === prepared) this.sending = undefined;
       if (interrupted) this.abort.signal.removeEventListener("abort", interrupted);
     }
   }

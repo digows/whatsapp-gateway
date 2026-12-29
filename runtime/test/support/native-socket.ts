@@ -1,6 +1,7 @@
 import type { USyncQuery, USyncQueryResult } from "baileys";
 import type { AnyMessageContent, AuthenticationState, MiscMessageGenerationOptions, WASocket } from "baileys";
 import { EventEmitter } from "node:events";
+import { setImmediate } from "node:timers/promises";
 import type { SocketConfiguration } from "../../src/infrastructure/baileys/baileys-connection.ts";
 export interface SentNative
 {
@@ -26,6 +27,12 @@ export class NativeSocketFixture
   pairingCode = "K7QX2M9P";
   /** When set, a code request fails with it, as WhatsApp's rate-overlimit or a timeout does. */
   pairingCodeFailure: Error | undefined;
+  /** What Baileys asks WhatsApp before it writes a message: devices and keys. It can fail or never answer. */
+  lookup: (() => Promise<void>) | undefined;
+  /** What happens to the written message; it is in `sent` by then. */
+  write: (() => Promise<void>) | undefined;
+  /** Baileys prepares one message at a time, so a send waits for the one before it to end. */
+  private turn: Promise<void> = Promise.resolve();
   loggedOut = false;
   closed = false;
   readonly socket: WASocket;
@@ -94,13 +101,23 @@ export class NativeSocketFixture
         options?: MiscMessageGenerationOptions,
       ) =>
       {
-        // Like Baileys, a group send asks WhatsApp for the group unless the configuration already has it.
-        if (recipient.endsWith("@g.us") && !await configuration.cachedGroupMetadata?.(recipient))
+        const sending = this.turn.then(async () =>
         {
-          await this.socket.groupMetadata(recipient);
-        }
-        this.sent.push({ recipient, content, options });
-        return { key: { id: options?.messageId, remoteJid: recipient, fromMe: true } };
+          // Baileys reads its keys first, so what the send before left behind is settled by now.
+          await setImmediate();
+          // Like Baileys, a group send asks WhatsApp for the group unless the configuration already has it.
+          if (recipient.endsWith("@g.us") && !await configuration.cachedGroupMetadata?.(recipient))
+          {
+            await this.socket.groupMetadata(recipient);
+          }
+          await this.lookup?.();
+          options?.onDispatch?.();
+          this.sent.push({ recipient, content, options });
+          await this.write?.();
+          return { key: { id: options?.messageId, remoteJid: recipient, fromMe: true } };
+        });
+        this.turn = sending.then(() => undefined, () => undefined);
+        return sending;
       },
     } as unknown as WASocket;
   }

@@ -2,7 +2,7 @@
 
 A multi-account WhatsApp gateway for **AI agents and agent frameworks**, written in TypeScript
 and built on a pinned
-[custom Baileys release](https://github.com/digows/baileys/releases/tag/digows-7.0.0-rc14-interactive.1).
+[custom Baileys release](https://github.com/digows/baileys/releases/tag/digows-7.0.0-rc14-dispatch.1).
 It manages multiple accounts, durable send operations, paced delivery, rich interactive messages
 and media fetched on demand. SQLite local mode or PostgreSQL shared storage keeps authentication and technical state.
 PostgreSQL enforces workspace isolation with Row Level Security; SQLite enforces workspace/account
@@ -61,7 +61,7 @@ format restrictions. Submission, delivery and read receipts are separate observa
 
 ### Custom Baileys interactive messages
 
-The runtime pins `digows-7.0.0-rc14-interactive.1`, rather than a floating Git branch. Its custom
+The runtime pins `digows-7.0.0-rc14-dispatch.1`, rather than a floating Git branch. Its custom
 `replyButtons`, `urlButton`, `list` and `carousel` builders are mapped to the gateway's portable
 content contracts. Captured native selection responses are retained as regression fixtures.
 
