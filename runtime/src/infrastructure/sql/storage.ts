@@ -126,6 +126,8 @@ export class GatewayStorage
         sqlite.pragma("locking_mode = EXCLUSIVE");
         assertSqliteWorkspace(sqlite, configuration.workspaceId, false);
         sqlite.pragma("journal_mode = WAL");
+        // Deleted rows are overwritten in the file, not only marked as free.
+        sqlite.pragma("secure_delete = ON");
         // Retain the OS-backed exclusive file lock for this runtime's connection lifetime.
         sqlite.exec("BEGIN EXCLUSIVE; COMMIT;");
         this.database = new Kysely<GatewayTables>({ dialect: new SqliteDialect({ database: sqlite }) });
@@ -389,15 +391,20 @@ export class GatewayStorage
       assertSqliteWorkspace(this.sqlite, this.configuration.workspaceId, true);
     }
   }
+  /** Leaves no copy of erased rows in the SQLite write-ahead log. PostgreSQL manages its own log. */
+  discardErasedLog(): void
+  {
+    this.sqlite?.pragma("wal_checkpoint(TRUNCATE)");
+  }
   owns(lease: AccountLease): boolean
   {
     return lease.alive && this.leases.get(`${lease.workspaceId}:${lease.accountId}`) === lease;
   }
-  async acquire(store: SqlGatewayStore, accountId: string): Promise<AccountLease>
+  async acquire(store: SqlGatewayStore, accountId: string, published = true): Promise<AccountLease>
   {
     if (this.closing) throw new Error("Storage is closed");
     this.validateWorkspace(store.workspaceId);
-    const acquisition = this.acquireResource(store, accountId);
+    const acquisition = this.acquireResource(store, accountId, published);
     this.acquisitions.add(acquisition);
     try
     {
@@ -408,7 +415,11 @@ export class GatewayStorage
       this.acquisitions.delete(acquisition);
     }
   }
-  private async acquireResource(store: SqlGatewayStore, accountId: string): Promise<AccountLease>
+  private async acquireResource(
+    store: SqlGatewayStore,
+    accountId: string,
+    published: boolean,
+  ): Promise<AccountLease>
   {
     if (this.closing) throw new Error("Storage is closed");
     const identity = `${store.workspaceId}:${accountId}`;
@@ -442,7 +453,7 @@ export class GatewayStorage
           )).rows[0]?.acquired
         ) throw new AccountOwnedError();
       }
-      const generation = await store.advanceGeneration(accountId);
+      const generation = await store.advanceGeneration(accountId, published);
       if (lost || this.closing) throw new Error("Account ownership lost during acquisition");
       const resource = connection;
       lease = new AccountLease(store.workspaceId, accountId, generation, async () =>
@@ -626,6 +637,7 @@ export async function migrateGatewayStorage(input: unknown): Promise<void>
         throw new Error("Unsupported SQLite schema version");
       }
       assertSqliteWorkspace(database, configuration.workspaceId, true);
+      cleanErasedData(database);
     }
     finally
     {
@@ -780,6 +792,14 @@ export async function revertGatewayStorage(input: unknown): Promise<void>
   {
     await connection.end();
   }
+}
+/** Rewrites the file once, without what was deleted before deletions overwrote it. `user_version` records it was done. */
+function cleanErasedData(database: SqliteDatabase): void
+{
+  if (database.pragma("user_version", { simple: true }) !== 0) return;
+  database.exec("VACUUM");
+  database.pragma("user_version = 1");
+  database.pragma("wal_checkpoint(TRUNCATE)");
 }
 function needsRevert(rows: unknown): boolean
 {

@@ -16,6 +16,7 @@ import { SqlRedisStreamStore } from "../infrastructure/sql/redis-stream-store.ts
 import { type GatewayStorage, openGatewayStorage } from "../infrastructure/sql/storage.ts";
 import { SqlWebhookOutbox } from "../infrastructure/sql/webhook-outbox.ts";
 import { GatewayWebhookDispatcher } from "../infrastructure/webhook/dispatcher.ts";
+import { AccountRemoval } from "./account-removal.ts";
 import { GatewayCommandIngress } from "./command-ingress.ts";
 import { componentLogger, createRuntimeLogger } from "./configuration/logging.ts";
 import {
@@ -121,21 +122,22 @@ export class GatewayRuntime
       if (!sharedStorage) this.storageResources.push(storage);
       this.assertStarting();
       const store = storage.workspace(entry.workspaceId);
+      const connect: GatewayConnectionFactory = (account, lease) =>
+        this.connectionFactory
+          ? this.connectionFactory(account, lease)
+          : new BaileysConnection(
+            store,
+            lease,
+            this.media?.repository ?? null,
+            undefined,
+            configuration.gateway.pairingTimeoutMs,
+            10000,
+            this.scopeLogger("baileys", account).child({ generation: lease.generation }),
+            this.webVersion,
+          );
       const gateway = new Gateway(
         store,
-        (account, lease) =>
-          this.connectionFactory
-            ? this.connectionFactory(account, lease)
-            : new BaileysConnection(
-              store,
-              lease,
-              this.media?.repository ?? null,
-              undefined,
-              configuration.gateway.pairingTimeoutMs,
-              10000,
-              this.scopeLogger("baileys", account).child({ generation: lease.generation }),
-              this.webVersion,
-            ),
+        connect,
         configuration.gateway,
         this.media?.repository,
         this.scopeLogger("sessions").child({ workspaceId: entry.workspaceId }),
@@ -170,6 +172,21 @@ export class GatewayRuntime
           this.scopeLogger("fleet").child({ workspaceId: entry.workspaceId }),
         ),
         redis,
+        removal: new AccountRemoval(
+          store,
+          fleet,
+          connect,
+          redis,
+          this.media?.repository ?? null,
+          new Set([
+            ...entry.accounts,
+            ...configuration.redis.bindings.filter(binding => binding.workspaceId === entry.workspaceId),
+            ...configuration.webhooks.destinations.filter(destination =>
+              destination.workspaceId === entry.workspaceId
+            ),
+          ].map(value => value.accountId)),
+          this.scopeLogger("sessions"),
+        ),
         outbox,
         dispatcher: new GatewayWebhookDispatcher(
           outbox,

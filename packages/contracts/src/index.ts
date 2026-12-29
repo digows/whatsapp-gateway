@@ -37,6 +37,7 @@ export * from "./content/video-content.ts";
 export * from "./gateway.ts";
 export * from "./outbound-message-digest.ts";
 
+export * from "./account-removal.ts";
 export * from "./commands.ts";
 export * from "./contact-registration.ts";
 export * from "./desired-account.ts";

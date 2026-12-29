@@ -1,5 +1,7 @@
 import {
   AccountRegistrationRequestSchema,
+  type AccountRemovalResult,
+  AccountRemovalResultSchema,
   type AccountScope,
   AccountScopeSchema,
   DesiredAccountRequestSchema,
@@ -47,6 +49,11 @@ export interface GatewayHttpWorkspace
   readonly gateway: GatewayOperations & MediaStreamReader & GatewayGroupDirectory;
   readonly fleet?: GatewayFleetStore;
   readonly queries?: GatewayQueryService;
+  readonly removal?: AccountRemover;
+}
+export interface AccountRemover
+{
+  remove(accountId: string): Promise<AccountRemovalResult>;
 }
 export interface GatewayHttpCredential
 {
@@ -246,7 +253,10 @@ export class GatewayHttpTransport
           );
       if (!match) throw new HttpFailure(404, "NOT_FOUND");
       const action = match[3];
-      if (request.method !== "GET" && !((action === "desired" || !action) && request.method === "PUT"))
+      if (
+        request.method !== "GET" && !((action === "desired" || !action) && request.method === "PUT")
+        && !(!action && request.method === "DELETE")
+      )
       {
         throw new HttpFailure(405, "METHOD_NOT_ALLOWED");
       }
@@ -259,7 +269,14 @@ export class GatewayHttpTransport
       if (!workspace) throw new HttpFailure(404, "NOT_FOUND");
       const key = match[4] === undefined ? undefined : decodePath(match[4]);
       route = `/v1/accounts/:workspaceId/:accountId/${action ?? ""}`;
-      if (!action)
+      if (!action && request.method === "DELETE")
+      {
+        if (!workspace.removal) throw new HttpFailure(503, "UNAVAILABLE");
+        const removed = await workspace.removal.remove(scope.accountId);
+        assertResponseScope(removed, scope);
+        sendJson(response, 200, AccountRemovalResultSchema.parse(removed));
+      }
+      else if (!action)
       {
         if (request.method === "PUT")
         {

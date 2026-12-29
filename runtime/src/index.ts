@@ -17,6 +17,7 @@ export {
   type MediaStorageResources,
 } from "./infrastructure/s3/configuration.ts";
 
+export { AccountRemoval } from "./application/account-removal.ts";
 export { GatewayCommandIngress, GatewayCommandWorker } from "./application/command-ingress.ts";
 export { type AccountGrant, GatewayAuthorizationError, GatewayPrincipal } from "./domain/authorization.ts";
 export { type ClaimedGatewayCommand, type GatewayCommandInbox } from "./domain/command-inbox.ts";

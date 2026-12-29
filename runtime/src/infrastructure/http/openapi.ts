@@ -1,5 +1,6 @@
 import {
   AccountRegistrationRequestSchema,
+  AccountRemovalResultSchema,
   DesiredAccountRequestSchema,
   DesiredAccountSchema,
   GatewayAccountResultSchema,
@@ -133,6 +134,23 @@ export function createGatewayOpenApi()
             "415": jsonResponse("Expected application/json", "GatewayHttpError"),
           },
         },
+        delete: {
+          operationId: "removeAccount",
+          parameters: accountParameters,
+          description:
+            "Removes an account that is off: unlinks its device from WhatsApp and erases its data, Redis streams and stored media. It can take over a minute, because it connects to WhatsApp first. Repeating it is safe and finishes a removal that failed; an account the gateway does not have answers 200 with NOT_LINKED. The account identifier must not be used again.",
+          responses: {
+            "200": jsonResponse(
+              "Account erased, and what became of its linked device",
+              "AccountRemovalResult",
+            ),
+            ...errors,
+            "409": jsonResponse(
+              "Account is enabled, still stopping or named in the operator configuration",
+              "GatewayHttpError",
+            ),
+          },
+        },
       },
       "/v1/accounts/{workspaceId}/{accountId}/groups": {
         get: {
@@ -228,6 +246,7 @@ export function createGatewayOpenApi()
         GatewayQueryResponse: z.toJSONSchema(GatewayQueryResponseSchema, { io: "input" }),
         DesiredAccount: z.toJSONSchema(DesiredAccountSchema, { io: "input" }),
         AccountRegistrationRequest: z.toJSONSchema(AccountRegistrationRequestSchema, { io: "input" }),
+        AccountRemovalResult: z.toJSONSchema(AccountRemovalResultSchema, { io: "input" }),
         GatewayGroupList: z.toJSONSchema(GatewayGroupListSchema, { io: "input" }),
         DesiredAccountRequest: z.toJSONSchema(DesiredAccountRequestSchema, { io: "input" }),
         GatewayCommand: z.toJSONSchema(GatewayCommandSchema, { io: "input" }),

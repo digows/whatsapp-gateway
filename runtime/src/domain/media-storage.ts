@@ -1,6 +1,11 @@
-import type { MediaReference } from "@digows/whatsapp-gateway-contracts";
+import type { AccountScope, MediaReference } from "@digows/whatsapp-gateway-contracts";
 import type { Readable } from "node:stream";
 
+export interface AccountMediaRemover
+{
+  /** Deletes every stored object of the account, and no other. */
+  removeAccount(scope: AccountScope): Promise<void>;
+}
 export interface IMediaRepository
 {
   write(

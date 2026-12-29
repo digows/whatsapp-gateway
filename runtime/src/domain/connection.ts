@@ -2,6 +2,7 @@ import type {
   Account,
   ContactRegistration,
   DeliveryObservation,
+  DeviceRemoval,
   GatewayGroupEntry,
   GroupMembershipChange,
   InboundMessage,
@@ -39,4 +40,9 @@ export interface WhatsAppConnection
   send(prepared: PreparedWhatsAppSend): Promise<WhatsAppSendReceipt | void>;
   presence(chat: string, composing: boolean): Promise<void>;
   stop(): Promise<void>;
+  /**
+   * Instead of `start`: connects only to unlink the account's device from WhatsApp, within a time limit, and reports
+   * nothing of what it receives. It fails when WhatsApp could not be told.
+   */
+  unlink(): Promise<Exclude<DeviceRemoval, "UNLINK_FAILED">>;
 }

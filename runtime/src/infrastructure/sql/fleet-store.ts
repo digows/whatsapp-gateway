@@ -16,6 +16,7 @@ import {
 import type { GatewayFleetStore } from "../../domain/fleet-store.ts";
 import type { AccountLease } from "../../domain/gateway-store.ts";
 import { SqlCommandInbox } from "./command-inbox.ts";
+import { refuseInterruptedCommands, refuseWaitingCommands } from "./command-refusal.ts";
 import { appendGatewayEvent } from "./event-log.ts";
 import { type GatewayTransaction, SqlGatewayStore } from "./gateway-store.ts";
 import type { DesiredAccountTable } from "./tables.ts";
@@ -84,6 +85,11 @@ export class SqlFleetStore implements GatewayFleetStore
         type: "com.digows.whatsapp.account.desired.v1",
         data: desiredAccount(row),
       });
+      // Turned on again, an account may still have commands that waited since before an off account refused them.
+      if (!request.enabled || current?.enabled === 0)
+      {
+        await refuseWaitingCommands(this.store, transaction, request.accountId);
+      }
       return desiredAccount(row);
     });
   }
@@ -276,6 +282,11 @@ export class SqlFleetStore implements GatewayFleetStore
         {
           throw new UnpairedAccountRecoveryError();
         }
+      }
+      // Revisions were recorded in between, so the account may have been off: what ran before then does not go on.
+      if (revision > desired.attempted_revision + 1)
+      {
+        await refuseInterruptedCommands(this.store, transaction, lease.accountId);
       }
       const updated = await transaction.updateTable("desired_account").set({ attempted_revision: revision })
         .where(

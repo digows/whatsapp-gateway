@@ -49,6 +49,12 @@ export class ControlledConnection implements WhatsAppConnection
   {
     this.typing.push(composing);
   }
+  unlinked = 0;
+  unlink: () => Promise<"UNLINK_SENT" | "NOT_LINKED"> = async () =>
+  {
+    this.unlinked++;
+    return "UNLINK_SENT";
+  };
   async stop(): Promise<void>
   {}
 }

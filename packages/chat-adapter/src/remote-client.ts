@@ -2,6 +2,8 @@ import {
   type Account,
   type AccountRegistrationRequest,
   AccountRegistrationRequestSchema,
+  type AccountRemovalResult,
+  AccountRemovalResultSchema,
   type AccountScope,
   AccountScopeSchema,
   type ContactRegistration,
@@ -183,6 +185,20 @@ export class GatewayHttpClient implements GatewayRemoteWire
     assertScope(request, account);
     return account;
   }
+  /**
+   * Removes an account that is off: unlinks its device and erases its data, streams and stored media. It fails with a 409
+   * status while the account is enabled, still stopping or in the gateway's configuration. Only a returned result means
+   * it was removed; after any failure it is safe to repeat, and an account the gateway does not have is NOT_LINKED.
+   */
+  async removeAccount(scope: AccountScope): Promise<AccountRemovalResult>
+  {
+    const validated = AccountScopeSchema.parse(scope);
+    const removed = AccountRemovalResultSchema.parse(
+      await this.fetchJson(this.accountPath(validated), this.timeoutSignal(), undefined, "DELETE"),
+    );
+    assertScope(validated, removed);
+    return removed;
+  }
   /** The account's recorded desired state and revision; a fleet store is required on the gateway. */
   async desired(scope: AccountScope): Promise<DesiredAccount>
   {
@@ -218,7 +234,7 @@ export class GatewayHttpClient implements GatewayRemoteWire
     path: string,
     signal: AbortSignal,
     body?: GatewayHttpBody,
-    method: "GET" | "POST" | "PUT" = body ? "POST" : "GET",
+    method: "GET" | "POST" | "PUT" | "DELETE" = body ? "POST" : "GET",
   ): Promise<unknown>
   {
     const response = await fetch(this.url + path, {

@@ -221,13 +221,16 @@ export class GatewayRedisTransport
     }
     const known = new Set(this.discovered.map(binding => binding.accountId));
     const added: GatewayRedisAccountBinding[] = [];
-    for (const accountId of await this.store.accountIds())
+    const accountIds = await this.store.accountIds();
+    for (const accountId of accountIds)
     {
       if (known.has(accountId)) continue;
       await this.registerStreams(accountId);
       added.push({ accountId, principal });
     }
-    this.discovered = [...this.discovered, ...added];
+    // An account removed by another gateway of the workspace has no streams any more.
+    const current = new Set(accountIds);
+    this.discovered = [...this.discovered.filter(binding => current.has(binding.accountId)), ...added];
     this.discoveredAt = Date.now();
     return this.discovered;
   }
@@ -431,6 +434,24 @@ export class GatewayRedisTransport
       await commands.sendCommand(["WAITAOF", "1", "0", String(this.configuration.commandTimeoutMs)]),
     );
     if (persisted[0] !== 1) throw new Error("Redis publication was not confirmed in local AOF");
+  }
+  /** Deletes the streams of an account already erased from the database, once no work here can create them again. */
+  async removeAccount(requestedAccountId: string): Promise<void>
+  {
+    const accountId = GatewayIdentifierSchema.parse(requestedAccountId);
+    const configuration = this.configuration;
+    if (!configuration.enabled) return;
+    await this.ensureConnected();
+    // What started before the erasure may still find the account; what starts after only knows it from the binding.
+    await Promise.allSettled([this.consuming, this.publishing]);
+    this.discovered = this.discovered.filter(binding => binding.accountId !== accountId);
+    await Promise.allSettled([this.consuming, this.publishing]);
+    this.reclaimCursors.delete(accountId);
+    const streams = gatewayStreamNames(configuration.prefix, {
+      workspaceId: this.store.workspaceId,
+      accountId,
+    });
+    await this.commands().del(Object.values(streams));
   }
   async trimOnce(retentionMs: number): Promise<void>
   {

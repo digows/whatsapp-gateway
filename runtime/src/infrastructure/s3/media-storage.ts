@@ -1,10 +1,19 @@
 import {
+  DeleteObjectCommand,
+  type DeleteObjectCommandOutput,
   GetObjectCommand,
   type GetObjectCommandOutput,
+  ListObjectsV2Command,
+  type ListObjectsV2CommandOutput,
   PutObjectCommand,
   type PutObjectCommandOutput,
 } from "@aws-sdk/client-s3";
-import { type MediaReference, MediaReferenceSchema } from "@digows/whatsapp-gateway-contracts";
+import {
+  type AccountScope,
+  AccountScopeSchema,
+  type MediaReference,
+  MediaReferenceSchema,
+} from "@digows/whatsapp-gateway-contracts";
 import { Readable, Transform } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import {
@@ -13,10 +22,15 @@ import {
   validateMediaLimit,
   webMediaChunks,
 } from "../../domain/media-bytes.ts";
-import type { IMediaRepository } from "../../domain/media-storage.ts";
+import type { AccountMediaRemover, IMediaRepository } from "../../domain/media-storage.ts";
 
-type MediaObjectCommand = GetObjectCommand | PutObjectCommand;
-type MediaObjectOutput = GetObjectCommandOutput | PutObjectCommandOutput;
+type MediaObjectCommand = GetObjectCommand | PutObjectCommand | ListObjectsV2Command | DeleteObjectCommand;
+type MediaObjectOutput =
+  | GetObjectCommandOutput
+  | PutObjectCommandOutput
+  | ListObjectsV2CommandOutput
+  | DeleteObjectCommandOutput;
+const concurrentDeletions = 10;
 
 export interface MediaObjectRequestOptions
 {
@@ -27,7 +41,7 @@ export interface MediaObjectClient
   send(command: MediaObjectCommand, options?: MediaObjectRequestOptions): Promise<MediaObjectOutput>;
 }
 
-export class S3MediaRepository implements IMediaRepository
+export class S3MediaRepository implements IMediaRepository, AccountMediaRemover
 {
   constructor(
     private readonly client: MediaObjectClient,
@@ -68,6 +82,34 @@ export class S3MediaRepository implements IMediaRepository
       { abortSignal: AbortSignal.timeout(this.timeoutMs) },
     );
     return reference;
+  }
+
+  async removeAccount(scope: AccountScope): Promise<void>
+  {
+    // Other accounts and other applications share the bucket: only validated identifiers may make the prefix.
+    const { workspaceId, accountId } = AccountScopeSchema.parse(scope);
+    const prefix = `media/whatsapp/${workspaceId}/${accountId}/`;
+    for (;;)
+    {
+      const listed = await this.client.send(
+        new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix }),
+        { abortSignal: AbortSignal.timeout(this.timeoutMs) },
+      );
+      const keys = ("Contents" in listed ? listed.Contents ?? [] : []).map(object => object.Key ?? "");
+      if (!keys.length) return;
+      if (!keys.every(key => key.startsWith(prefix))) throw new Error("Stored media listing scope mismatch");
+      for (let index = 0; index < keys.length; index += concurrentDeletions)
+      {
+        await Promise.all(
+          keys.slice(index, index + concurrentDeletions).map(key =>
+            this.client.send(
+              new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+              { abortSignal: AbortSignal.timeout(this.timeoutMs) },
+            )
+          ),
+        );
+      }
+    }
   }
 
   private async object(

@@ -6,18 +6,18 @@ import {
   type GatewayCommandResponse,
   GatewayCommandResponseSchema,
   type GatewayCommandResult,
-  GatewayCommandResultSchema,
   GatewayCommandSchema,
   GatewayIdentifierSchema,
 } from "@digows/whatsapp-gateway-contracts";
-import { type Selectable, sql } from "kysely";
+import { sql } from "kysely";
 import { createHash, randomUUID } from "node:crypto";
 import type { ClaimedGatewayCommand, GatewayCommandInbox } from "../../domain/command-inbox.ts";
 import { GatewayConflictError, GatewayResourceUnavailableError } from "../../domain/errors.ts";
 import type { AccountLease } from "../../domain/gateway-store.ts";
-import { appendGatewayEvent } from "./event-log.ts";
+import { isTurnedOff, refuseCommand } from "./command-refusal.ts";
+import { appendCommandResult, commandResult } from "./command-result.ts";
 import { SqlGatewayStore } from "./gateway-store.ts";
-import { type CommandTable, jsonValue } from "./tables.ts";
+import { jsonValue } from "./tables.ts";
 
 export class SqlCommandInbox implements GatewayCommandInbox
 {
@@ -74,10 +74,11 @@ export class SqlCommandInbox implements GatewayCommandInbox
         generation: null,
         created_at: new Date().toISOString(),
       }).returningAll().executeTakeFirstOrThrow();
-      await appendGatewayEvent(this.store, transaction, command.accountId, {
-        type: "com.digows.whatsapp.command.updated.v1",
-        data: commandResult(row),
-      });
+      if (await isTurnedOff(this.store, transaction, command.accountId))
+      {
+        return commandResult(await refuseCommand(this.store, transaction, row));
+      }
+      await appendCommandResult(this.store, transaction, row);
       return commandResult(row);
     });
   }
@@ -119,10 +120,7 @@ export class SqlCommandInbox implements GatewayCommandInbox
       })
         .where("workspace_id", "=", this.workspaceId).where("account_id", "=", lease.accountId)
         .where("request_id", "=", row.request_id).returningAll().executeTakeFirstOrThrow();
-      await appendGatewayEvent(this.store, transaction, lease.accountId, {
-        type: "com.digows.whatsapp.command.updated.v1",
-        data: commandResult(claimed),
-      });
+      await appendCommandResult(this.store, transaction, claimed);
       return {
         command: GatewayCommandSchema.parse(jsonValue(row.command)),
         token,
@@ -187,25 +185,7 @@ export class SqlCommandInbox implements GatewayCommandInbox
         .where("claim_token", "=", claim.token).where("generation", "=", lease.generation).returningAll()
         .executeTakeFirst();
       if (!updated) throw new Error("Command claim or completion is no longer current");
-      await appendGatewayEvent(this.store, transaction, lease.accountId, {
-        type: "com.digows.whatsapp.command.updated.v1",
-        data: commandResult(updated),
-      });
+      await appendCommandResult(this.store, transaction, updated);
     });
   }
-}
-function commandResult(row: Selectable<CommandTable>): GatewayCommandResult
-{
-  return GatewayCommandResultSchema.parse({
-    apiVersion: "1",
-    workspaceId: row.workspace_id,
-    accountId: row.account_id,
-    requestId: row.request_id,
-    sequence: row.sequence,
-    state: row.state,
-    response: jsonValue(row.response),
-    ...(row.retry_at === null
-      ? { failure: row.failure }
-      : { failure: "DAILY_LIMIT", retryAt: new Date(row.retry_at).toISOString() }),
-  });
 }

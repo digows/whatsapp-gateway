@@ -156,7 +156,9 @@ revision through `/desired`; restarting the process does not manufacture new pai
 Read QR/account state through the authenticated scoped API. An account can also be registered at
 runtime with `PUT /v1/accounts/{workspaceId}/{accountId}` and an `expectedAddress`, the number in
 digits; it then pairs only with that number, by QR or by the pairing code its state publishes, and
-pairing another number logs it out. A Brazilian mobile pairs with or without its ninth digit. Enable it through `/desired` as above. Raise
+pairing another number logs it out. A Brazilian mobile pairs with or without its ninth digit. Enable it through `/desired` as above.
+Once it is off, `DELETE` on the same address unlinks its device from WhatsApp and erases its data, Redis streams
+and stored media; see [the 4.7.0 notes](docs/releases/4.7.0.md). Raise
 `gateway.pairingTimeoutMs` (default 30000) to leave time for typing a pairing code. The default
 direct media mode needs no object store. Optional S3-compatible configuration uses the same limits as the core.
 
@@ -252,9 +254,9 @@ and run `pnpm release:check`. After review, push the accepted main commit and cr
 on that exact commit:
 
 ```sh
-git tag -a v4.6.0 <accepted-commit> -m 'WhatsApp Gateway 4.6.0'
+git tag -a v4.7.0 <accepted-commit> -m 'WhatsApp Gateway 4.7.0'
 git push origin main
-git push origin v4.6.0
+git push origin v4.7.0
 ```
 
 The tag workflow rejects mismatched versions, lightweight tags and commits outside main. It runs
@@ -483,12 +485,12 @@ These limits are documented in the [owning use case](docs/use-cases/gateway-core
 
 ### Install the consumer packages
 
-Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.6.0:
+Download the versioned archives and `SHA256SUMS` from the selected GitHub Release. For 4.7.0:
 
 ```sh
-gh release download v4.6.0 --repo digows/whatsapp-gateway \
-  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.6.0
-cd gateway-4.6.0
+gh release download v4.7.0 --repo digows/whatsapp-gateway \
+  --pattern '*.tgz' --pattern SHA256SUMS --dir ./gateway-4.7.0
+cd gateway-4.7.0
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -509,8 +511,8 @@ release checksums above, install the immutable versioned URLs:
 
 ```sh
 pnpm add \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.6.0/digows-whatsapp-gateway-contracts-4.6.0.tgz \
-  https://github.com/digows/whatsapp-gateway/releases/download/v4.6.0/digows-chat-adapter-whatsapp-gateway-4.6.0.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.7.0/digows-whatsapp-gateway-contracts-4.7.0.tgz \
+  https://github.com/digows/whatsapp-gateway/releases/download/v4.7.0/digows-chat-adapter-whatsapp-gateway-4.7.0.tgz \
   chat@4.45.0
 ```
 

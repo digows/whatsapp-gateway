@@ -1,6 +1,7 @@
 import {
   type Account,
   type ContactRegistration,
+  type DeviceRemoval,
   type GatewayGroupEntry,
   GatewayGroupEntrySchema,
   type GroupMembershipChange,
@@ -61,6 +62,7 @@ const membershipStubs = new Map<proto.WebMessageInfo.StubType, GroupMembershipCh
   [proto.WebMessageInfo.StubType.GROUP_PARTICIPANT_REMOVE, "LEFT"],
   [proto.WebMessageInfo.StubType.GROUP_PARTICIPANT_LEAVE, "LEFT"],
 ]);
+const unlinkConnectionTimeoutMs = 30000;
 export class BaileysConnection implements WhatsAppConnection
 {
   private socket: WASocket | null = null;
@@ -131,14 +133,11 @@ export class BaileysConnection implements WhatsAppConnection
     await events.state("CONNECTING");
     await this.createSocket();
   }
-  private async createSocket(): Promise<void>
+  private openSocket(auth: AuthenticationState, version: SocketConfiguration["version"]): WASocket
   {
-    if (this.stopped || !this.lease.alive || !this.authentication) return;
-    const version = await this.webVersion?.current();
-    if (this.stopped || !this.lease.alive || !this.authentication || this.socket) return;
-    const socket = this.factory({
+    return this.factory({
       ...(version === undefined ? {} : { version }),
-      auth: this.authentication,
+      auth,
       logger: new BaileysProtocolLogger(this.logger, () => this.stopped),
       syncFullHistory: false,
       shouldSyncHistoryMessage: () => false,
@@ -146,6 +145,46 @@ export class BaileysConnection implements WhatsAppConnection
       defaultQueryTimeoutMs: 60000,
       getMessage: async key => this.cache.read(key),
     });
+  }
+  async unlink(): Promise<Exclude<DeviceRemoval, "UNLINK_FAILED">>
+  {
+    if (!this.stopped) throw new Error("Connection is already started");
+    this.authentication = await this.authenticationStore.load();
+    if (!this.paired()) return "NOT_LINKED";
+    // Only the connection itself is observed: no state, message or credential of this socket is handled.
+    const socket = this.openSocket(this.authentication, await this.webVersion?.current());
+    try
+    {
+      const connected = await withBaileysTimeout(
+        new Promise<boolean>((resolve, reject) =>
+        {
+          socket.ev.on("connection.update", update =>
+          {
+            if (update.connection === "open") resolve(true);
+            if (update.connection !== "close") return;
+            const error = update.lastDisconnect?.error;
+            if (disconnectCode(error) === DisconnectReason.loggedOut) resolve(false);
+            else reject(error ?? new Error("WhatsApp closed the connection"));
+          });
+        }),
+        unlinkConnectionTimeoutMs,
+        "unlink connection",
+      );
+      if (!connected) return "NOT_LINKED";
+      await withBaileysTimeout(socket.logout(), this.registrationTimeoutMs, "logout");
+      return "UNLINK_SENT";
+    }
+    finally
+    {
+      await closeBaileysSocket(socket, 15000).catch(() => undefined);
+    }
+  }
+  private async createSocket(): Promise<void>
+  {
+    if (this.stopped || !this.lease.alive || !this.authentication) return;
+    const version = await this.webVersion?.current();
+    if (this.stopped || !this.lease.alive || !this.authentication || this.socket) return;
+    const socket = this.openSocket(this.authentication, version);
     this.socket = socket;
     const createdGroups = new Set<string>();
     let pairingCode: string | undefined;

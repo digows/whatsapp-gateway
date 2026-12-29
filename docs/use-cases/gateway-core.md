@@ -41,6 +41,10 @@ authentication directories or old deployments. PostgreSQL migration calls serial
 gateway stopped, rewrites the recorded daily limit refusals in events and webhooks as `EXECUTION_FAILED`, changes
 nothing on schema 10 and refuses any other version. It never creates a storage.
 
+SQLite connections use `secure_delete`, so what is deleted is also overwritten in the file. What earlier versions
+deleted without it is cleaned once: `migrateGatewayStorage()` rewrites the file with `VACUUM` and records it in
+SQLite's `user_version`, which no version of the gateway reads otherwise.
+
 `openGatewayStorage()` verifies the actual schema version/required columns and driver capabilities
 before exposing scoped stores. PostgreSQL requires the qualified server version, a non-superuser,
 non-BYPASSRLS runtime role, forced RLS on every tenant table and the expected workspace policies.
@@ -104,6 +108,14 @@ can execute; concurrent claims within a generation do not overtake it. Commands 
 EXECUTING, COMPLETED or FAILED. Terminal results cannot be overwritten. Failures expose a bounded
 failure code instead of raw provider errors or private native content: `DAILY_LIMIT` for a send refused by
 the account's daily limit, and `EXECUTION_FAILED` for any other.
+
+An account that was turned off sends nothing later. The transaction that records `enabled: false` also ends its waiting
+commands, and a command submitted while it is off ends in its own submission: a send as COMPLETED with its operation
+FAILED and no accepted part, and any other command as FAILED with `EXECUTION_FAILED`. When a part of the message may
+have gone out, the operation is UNKNOWN instead. A command already running finishes or is interrupted by the stop; an
+interrupted one is ended by the same rules before the account's next start. Repeating a `requestId` after the account
+is on again returns the recorded refusal; a new `requestId` with a new `idempotencyKey` sends. An account that no
+desired state was ever recorded for keeps its commands waiting, as before.
 
 A new ownership generation can reclaim interrupted EXECUTING commands; wall-clock age never steals
 work from a live owner. Stale claims cannot commit after ownership changes. A native send accepted
@@ -310,6 +322,9 @@ in the request logs. Remote account/operation results must match the route's aut
 - `PUT /v1/accounts/{workspaceId}/{accountId}`: registers the account at runtime with
   `AccountRegistrationRequestSchema`, to pair only with its `expectedAddress`. The same number again
   returns the account; another number conflicts (409). Enabling it stays a desired-state change.
+- `DELETE /v1/accounts/{workspaceId}/{accountId}`: removes an account that is off, as in
+  [Account removal](#account-removal). It conflicts (409) while the account is enabled, still stopping or named in the
+  operator configuration. An account the gateway does not have answers 200 with `NOT_LINKED`, never 404.
 - `GET /v1/accounts/{workspaceId}/{accountId}/groups`: every group chat the account takes part in,
   as `group.list` answers it.
 - `GET /v1/accounts/{workspaceId}/{accountId}/commands/{requestId}`: durable command outcome.
@@ -456,6 +471,29 @@ releases ownership. It is a technical stop, not a durable administrative disable
 Known ownership loss stops future scheduling and stale database writes/callbacks. PostgreSQL cannot
 fence an already-dispatched remote WhatsApp effect. A connection partition therefore cannot be
 advertised as an exactly-once external-effect guarantee.
+
+## Account removal
+
+`AccountRemoval.remove(accountId)` erases an account that is off, in this order:
+
+1. It refuses an account that is enabled, whose ownership is still held, or that the operator configuration names (an
+   account, a Redis binding or a webhook destination), which would come back on the next start.
+2. It takes the exclusive ownership, without publishing an event.
+3. If the account has a linked device, it connects to WhatsApp only to unlink it. That connection handles no message,
+   state or credential and skips the identity check. It has 30 seconds to connect and 10 to send the unlink.
+4. It deletes the rows of every account table in one transaction, which fails if the account was enabled meanwhile, and
+   then truncates SQLite's write-ahead log.
+5. It deletes the account's three Redis streams, after the transport's work in progress ended.
+6. With object storage, it deletes the objects under `media/whatsapp/{workspaceId}/{accountId}/` and no other. The
+   credential needs permission to list the bucket and to delete objects.
+
+The result's `device` is `UNLINK_SENT`, which WhatsApp does not confirm; `NOT_LINKED`; or `UNLINK_FAILED`, when WhatsApp
+could not be told. The data is erased in all three. After `UNLINK_FAILED` the phone keeps listing the device until its
+owner removes it there or WhatsApp expires it.
+
+Every step can be repeated, and a removal that failed is finished by asking again. Nothing is published about the
+removal. An account identifier is never used again. PostgreSQL's own files and backups follow its administration, and
+so do copies of the SQLite file.
 
 ## Send flow and recovery
 

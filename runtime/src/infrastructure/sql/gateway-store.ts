@@ -34,6 +34,23 @@ import { retainAcceptedOutbound, retainSnapshot } from "./history.ts";
 import type { GatewayStorage } from "./storage.ts";
 import { type AccountTable, type GatewayTables, jsonValue, type OperationTable } from "./tables.ts";
 export type GatewayTransaction = Transaction<GatewayTables>;
+/** Every table with rows of an account, those that refer to others first; the account itself is erased last. */
+const accountTables = [
+  "webhook_delivery",
+  "webhook_destination",
+  "public_event",
+  "authentication",
+  "operation",
+  "event",
+  "media",
+  "pacing",
+  "delivery",
+  "command",
+  "desired_account",
+  "stream_receipt",
+  "stream_cursor",
+  "message_snapshot",
+] as const;
 interface DatabaseClock
 {
   now: Date | string;
@@ -48,6 +65,32 @@ export class SqlGatewayStore implements GatewayStore
   constructor(protected readonly storage: GatewayStorage, workspaceId: string)
   {
     this.workspaceId = storage.validateWorkspace(workspaceId);
+  }
+  /**
+   * Erases everything the database holds of an account that is off, under its exclusive ownership. It publishes nothing:
+   * the account's own events are erased with it.
+   */
+  async eraseAccount(lease: AccountLease): Promise<void>
+  {
+    await this.transaction(async transaction =>
+    {
+      await this.assertOwnership(transaction, lease);
+      const desired = await transaction.selectFrom("desired_account").select("enabled")
+        .where("workspace_id", "=", this.workspaceId).where("account_id", "=", lease.accountId)
+        .executeTakeFirst();
+      if (desired?.enabled === 1) throw new GatewayConflictError("Account is enabled");
+      for (const table of accountTables)
+      {
+        await transaction.deleteFrom(table).where("workspace_id", "=", this.workspaceId)
+          .where("account_id", "=", lease.accountId).execute();
+      }
+      await transaction.deleteFrom("account").where("workspace_id", "=", this.workspaceId)
+        .where("id", "=", lease.accountId).execute();
+    });
+  }
+  discardErasedLog(): void
+  {
+    this.storage.discardErasedLog();
   }
   async transaction<Result>(work: (transaction: GatewayTransaction) => Promise<Result>): Promise<Result>
   {
@@ -172,7 +215,12 @@ export class SqlGatewayStore implements GatewayStore
     await this.account(accountId);
     return this.storage.acquire(this, accountId);
   }
-  async advanceGeneration(requestedAccountId: string): Promise<number>
+  /** Takes the ownership to remove the account, which publishes nothing. */
+  async acquireForRemoval(requestedAccountId: string): Promise<AccountLease>
+  {
+    return this.storage.acquire(this, GatewayIdentifierSchema.parse(requestedAccountId), false);
+  }
+  async advanceGeneration(requestedAccountId: string, published = true): Promise<number>
   {
     const accountId = GatewayIdentifierSchema.parse(requestedAccountId);
     return this.transaction(async transaction =>
@@ -183,6 +231,7 @@ export class SqlGatewayStore implements GatewayStore
         this.workspaceId,
       ).where("id", "=", accountId).returningAll().executeTakeFirst();
       if (!row) throw new GatewayResourceUnavailableError("Account unavailable");
+      if (!published) return row.generation;
       await appendGatewayEvent(this, transaction, accountId, {
         type: "com.digows.whatsapp.account.updated.v1",
         data: this.scopedAccount(row),
@@ -671,7 +720,7 @@ export class SqlGatewayStore implements GatewayStore
     });
   }
 }
-function operationResult(row: Selectable<OperationTable>): OperationResult
+export function operationResult(row: Selectable<OperationTable>): OperationResult
 {
   return {
     workspaceId: row.workspace_id,
