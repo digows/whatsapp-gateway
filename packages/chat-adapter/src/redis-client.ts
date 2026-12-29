@@ -270,12 +270,35 @@ function readResult(payload: unknown): GatewayCloudEvent | GatewayQueryCloudEven
   const event = GatewayCloudEventSchema.safeParse(payload);
   return event.success ? event.data : null;
 }
+/** Where an event failed to read. Never the value found there: it can be a name, a number or a message. */
+export interface GatewayUnreadableEventIssue
+{
+  /** The field, as in `data.message.content.0.type`; empty for the whole event. */
+  readonly path: string;
+  readonly code: string;
+}
+/** An event this package cannot read, usually from a newer gateway. It carries no content and is safe to log. */
+export interface GatewayUnreadableEvent extends AccountScope
+{
+  readonly recordId: string;
+  /** Null when the event has no readable type. */
+  readonly eventType: string | null;
+  readonly issues: readonly GatewayUnreadableEventIssue[];
+}
+const EventTypeSchema = z.looseObject({
+  type: z.string().regex(/^com\.digows\.whatsapp(\.[a-z]{1,32}){1,4}\.v[0-9]{1,3}$/),
+});
 export interface GatewayRedisEventsConfiguration extends AccountScope
 {
   readonly url: string;
   readonly prefix?: string;
   readonly group: string;
   readonly reclaimIdleMs?: number;
+  /**
+   * Told of each event that cannot be read, just before it is acknowledged and skipped. Without it, or when it
+   * throws, the same fields go to `console.warn`.
+   */
+  readonly onUnreadable?: (event: GatewayUnreadableEvent) => void;
 }
 /** Application-side event intake. The receiver must finish its handler before fulfillment/ACK. */
 export class GatewayRedisEvents
@@ -355,7 +378,24 @@ export class GatewayRedisEvents
       });
     const record = claimed.messages[0] ?? fresh?.[0]?.messages[0];
     if (!record) return false;
-    const event = GatewayCloudEventSchema.parse(JSON.parse(record.message["payload"] ?? ""));
+    const payload = parseJson(record.message["payload"] ?? "");
+    const parsed = GatewayCloudEventSchema.safeParse(payload);
+    if (!parsed.success)
+    {
+      // Left pending, the record would come back and stop every later event of the account.
+      this.reportUnreadable({
+        ...this.scope,
+        recordId: record.id,
+        eventType: EventTypeSchema.safeParse(payload).data?.type ?? null,
+        issues: parsed.error.issues.map(issue => ({
+          path: issue.path.map(String).join("."),
+          code: issue.code,
+        })),
+      });
+      await commands.xAck(this.stream, this.configuration.group, record.id);
+      return true;
+    }
+    const event = parsed.data;
     if (event.workspaceid !== this.scope.workspaceId || event.accountid !== this.scope.accountId)
     {
       throw new Error("Redis event scope mismatch");
@@ -363,6 +403,22 @@ export class GatewayRedisEvents
     await handler(event);
     await commands.xAck(this.stream, this.configuration.group, record.id);
     return true;
+  }
+  private reportUnreadable(event: GatewayUnreadableEvent): void
+  {
+    if (this.configuration.onUnreadable)
+    {
+      try
+      {
+        this.configuration.onUnreadable(event);
+        return;
+      }
+      catch
+      {
+        // The event is still reported below.
+      }
+    }
+    console.warn("WhatsApp gateway event skipped: this client cannot read it", JSON.stringify(event));
   }
   async close(): Promise<void>
   {

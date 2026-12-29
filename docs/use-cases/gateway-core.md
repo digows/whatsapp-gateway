@@ -582,7 +582,8 @@ after a restart: its remaining parts count and wait their turn, but the day's li
 `retryAt` is present only on that refusal. Consumers before 4.6 reject any key or failure they do not know, and
 one unreadable record stops their stream reader, so every consumer of a gateway is updated before the gateway. From
 4.7 on, `GatewayRedisClient` rejects only the request that an unreadable result belongs to, naming a failure value it
-does not know, acknowledges the record and keeps reading. The events stream still has the earlier limit.
+does not know, acknowledges the record and keeps reading. `GatewayRedisEvents` skips an event it cannot read; see
+[Chat SDK and Mastra integration boundary](#chat-sdk-and-mastra-integration-boundary).
 
 Typing before send has a deadline and finally cleanup. `gateway.typingDelayMs` retains its independent
 pre-send delay. Incoming direct text starts typing after `gateway.initialTypingDelayMs`, a fixed
@@ -752,6 +753,12 @@ Signed HTTP webhooks validate raw bytes, envelope ID and account scope before
 processing. `GatewayRedisEvents` checks the authenticated account stream and
 XACKs only after the supplied handler fulfills. It reclaims idle pending work on
 subsequent calls; the consumer application schedules calls and handles failures.
+An event the package cannot read, usually from a newer gateway, is the exception:
+it is reported, acknowledged and skipped, so its content is lost but the account's
+later events still arrive. The optional `onUnreadable` callback receives the account,
+the record ID, the event type when readable, and the path and code of each field that
+failed, never a value. Without the callback the same fields go to `console.warn`. A
+handler that fails on a readable event leaves it pending, as before.
 Redis group retention remains operator/consumer-owned, not automatically deleted
 on disconnect. Both intake paths dispatch actual SDK message/action/reaction/
 update/delete methods. Ordinary messages pass `deduplicate:false` because SDK
