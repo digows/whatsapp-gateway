@@ -10,6 +10,7 @@ import type {
 } from "@digows/whatsapp-gateway-contracts";
 import type { AnyMessageContent, GroupMetadata, MiscMessageGenerationOptions } from "baileys";
 import type { WhatsAppSendReceipt } from "./accepted-outbound-part.ts";
+import type { SendAttempt } from "./send-attempt.ts";
 
 export interface PreparedWhatsAppSend
 {
@@ -38,7 +39,8 @@ export interface WhatsAppConnection
   /** Every group chat the account currently takes part in, with its current name. */
   listGroups(): Promise<readonly GatewayGroupEntry[]>;
   prepare(message: OutboundMessage, index: number, nativeId: string): Promise<PreparedWhatsAppSend>;
-  send(prepared: PreparedWhatsAppSend): Promise<WhatsAppSendReceipt | void>;
+  /** Calls `attempt.dispatch()` right before the message is written, and does not write it when that throws. */
+  send(prepared: PreparedWhatsAppSend, attempt: SendAttempt): Promise<WhatsAppSendReceipt | void>;
   presence(chat: string, composing: boolean): Promise<void>;
   stop(): Promise<void>;
 }

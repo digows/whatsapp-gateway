@@ -13,6 +13,7 @@ import { GatewayPrincipal } from "../src/domain/authorization.ts";
 import type { ClaimedGatewayCommand } from "../src/domain/command-inbox.ts";
 import type { PreparedWhatsAppSend } from "../src/domain/connection.ts";
 import type { AccountLease } from "../src/domain/gateway-store.ts";
+import type { SendAttempt } from "../src/domain/send-attempt.ts";
 import { BaileysConnection } from "../src/infrastructure/baileys/baileys-connection.ts";
 import { SqlCommandInbox } from "../src/infrastructure/sql/command-inbox.ts";
 import { SqlFleetStore } from "../src/infrastructure/sql/fleet-store.ts";
@@ -440,9 +441,9 @@ class DeferredConnection extends ControlledConnection
   {
     super();
   }
-  override async send(prepared: PreparedWhatsAppSend): Promise<void>
+  override async send(prepared: PreparedWhatsAppSend, attempt: SendAttempt): Promise<void>
   {
-    await super.send(prepared);
+    await super.send(prepared, attempt);
     this.entered();
     await this.released;
   }

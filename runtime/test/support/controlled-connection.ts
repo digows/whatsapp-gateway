@@ -6,6 +6,7 @@ import type {
 } from "@digows/whatsapp-gateway-contracts";
 import type { ConnectionEvents, WhatsAppConnection } from "../../src/domain/connection.ts";
 import type { PreparedWhatsAppSend } from "../../src/domain/connection.ts";
+import type { SendAttempt } from "../../src/domain/send-attempt.ts";
 export class ControlledConnection implements WhatsAppConnection
 {
   events!: ConnectionEvents;
@@ -26,8 +27,9 @@ export class ControlledConnection implements WhatsAppConnection
       options: { messageId: id },
     };
   }
-  async send(prepared: PreparedWhatsAppSend): Promise<void>
+  async send(prepared: PreparedWhatsAppSend, attempt: SendAttempt): Promise<void>
   {
+    attempt.dispatch();
     this.sent.push(prepared);
     if (this.failSend) throw new Error("Ambiguous transport timeout");
   }

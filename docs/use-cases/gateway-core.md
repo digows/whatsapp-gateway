@@ -488,8 +488,14 @@ IN_FLIGHT is durably recorded. A send to a group reads what WhatsApp says of the
 gives it to Baileys, which would otherwise ask in the middle of the send. A group that cannot be read, or that the
 account is not in, is therefore a preparation failure: nothing is sent, the command ends FAILED with
 `EXECUTION_FAILED` and the account stays connected. The log line `group_send_refused` tells the two apart with
-`NOT_IN_GROUP` and `GROUP_UNAVAILABLE`. A timeout, interrupted dispatched operation or lost confirmation
-leaves UNKNOWN. A replay never resets UNKNOWN into PENDING. The socket is quarantined after
+`NOT_IN_GROUP` and `GROUP_UNAVAILABLE`.
+
+Once IN_FLIGHT, Baileys still asks WhatsApp for the recipients' devices and keys before it writes the message, and says
+so right before the write through `onDispatch`. A failure or timeout before that point cancels the send: a cancelled
+message can no longer be written, however late WhatsApp answers, so the operation ends FAILED and the account stays
+connected. The log line `gateway_send_not_sent` marks it. Baileys prepares one message at a time, so while it still
+waits for such an answer, the sends that follow can end the same way. From the write on, a timeout, an interrupted
+operation or a lost confirmation leaves UNKNOWN. A replay never resets UNKNOWN into PENDING. The socket is quarantined after
 ambiguous sends. A replacement owner recovers interrupted IN_FLIGHT work as UNKNOWN. An already
 accepted prefix of an album is never resent as a new parent/part.
 
@@ -730,7 +736,7 @@ exercise ownership, stable-key sends/conflicts, UNKNOWN recovery, QR/515/restart
 rich native inputs, receipts and cleanup. Captured predecessor interactive responses in
 `runtime/test/fixtures/native-response-fixtures.json` preserve the library revision, observation dates,
 normalization disclosure and client-evidence limits. The custom release
-`digows-7.0.0-rc14-interactive.1` supplies the interactive builders in `lib/Utils/interactive-messages.js`
+`digows-7.0.0-rc14-dispatch.1` supplies the interactive builders in `lib/Utils/interactive-messages.js`
 and the content dispatch in `lib/Utils/messages.js`; the gateway maps them in
 `runtime/src/infrastructure/baileys/baileys-outbound-content.ts`. These source boundaries and fixtures
 retain the relevant verified capability evidence after removing the historical PoC, whose floating
