@@ -3,6 +3,7 @@ import {
   AccountScopeSchema,
   type GatewayCloudEvent,
   GatewayCloudEventSchema,
+  type GatewayQueryCloudEvent,
   GatewayQueryCloudEventSchema,
   gatewayStreamNames,
 } from "@digows/whatsapp-gateway-contracts";
@@ -19,6 +20,13 @@ import {
   type GatewayRemoteResponse,
   type GatewayRemoteWire,
 } from "./remote-client.ts";
+/** What still correlates a result this package cannot read: a newer gateway may send values it does not know. */
+const UnreadableResultSchema = z.looseObject({
+  data: z.looseObject({
+    requestId: z.string(),
+    failure: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/).nullable().catch(null).default(null),
+  }),
+});
 export interface GatewayRedisClientConfiguration extends AccountScope
 {
   readonly url: string;
@@ -159,9 +167,15 @@ export class GatewayRedisClient implements GatewayRemoteWire
         : fresh?.flatMap(stream => stream.messages) ?? [];
       for (const record of records)
       {
-        const payload = JSON.parse(record.message["payload"] ?? "");
-        const query = GatewayQueryCloudEventSchema.safeParse(payload);
-        const event = query.success ? query.data : GatewayCloudEventSchema.parse(payload);
+        const payload = parseJson(record.message["payload"] ?? "");
+        const event = readResult(payload);
+        if (event === null)
+        {
+          // Left pending, the record would come back and stop every later result of the account.
+          this.rejectUnreadable(payload);
+          await commands.xAck(this.streams.results, this.configuration.resultGroup, record.id);
+          continue;
+        }
         if (event.workspaceid !== this.scope.workspaceId || event.accountid !== this.scope.accountId)
         {
           throw new Error("Redis result scope mismatch");
@@ -202,6 +216,18 @@ export class GatewayRedisClient implements GatewayRemoteWire
     this.pending.delete(pending.request.requestId);
     pending.resolve(response);
   }
+  private rejectUnreadable(payload: unknown): void
+  {
+    const unreadable = UnreadableResultSchema.safeParse(payload);
+    if (!unreadable.success) return;
+    const { requestId, failure } = unreadable.data.data;
+    this.rejectRequest(
+      requestId,
+      `Gateway result is not readable by this client${
+        failure === null ? "" : ` (failure ${failure})`
+      }; inspect the original operation key before retrying`,
+    );
+  }
   private rejectRequest(requestId: string, message: string): void
   {
     const pending = this.pending.get(requestId);
@@ -225,6 +251,24 @@ export class GatewayRedisClient implements GatewayRemoteWire
     await this.loop?.catch(() => undefined);
     if (this.client.isOpen) await this.client.close();
   }
+}
+function parseJson(text: string): unknown
+{
+  try
+  {
+    return JSON.parse(text);
+  }
+  catch
+  {
+    return null;
+  }
+}
+function readResult(payload: unknown): GatewayCloudEvent | GatewayQueryCloudEvent | null
+{
+  const query = GatewayQueryCloudEventSchema.safeParse(payload);
+  if (query.success) return query.data;
+  const event = GatewayCloudEventSchema.safeParse(payload);
+  return event.success ? event.data : null;
 }
 export interface GatewayRedisEventsConfiguration extends AccountScope
 {

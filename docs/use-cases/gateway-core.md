@@ -580,7 +580,9 @@ returns it, whatever the day's count. A message that WhatsApp already accepted a
 after a restart: its remaining parts count and wait their turn, but the day's limit does not stop them.
 
 `retryAt` is present only on that refusal. Consumers before 4.6 reject any key or failure they do not know, and
-one unreadable record stops their stream reader, so every consumer of a gateway is updated before the gateway.
+one unreadable record stops their stream reader, so every consumer of a gateway is updated before the gateway. From
+4.7 on, `GatewayRedisClient` rejects only the request that an unreadable result belongs to, naming a failure value it
+does not know, acknowledges the record and keeps reading. The events stream still has the earlier limit.
 
 Typing before send has a deadline and finally cleanup. `gateway.typingDelayMs` retains its independent
 pre-send delay. Incoming direct text starts typing after `gateway.initialTypingDelayMs`, a fixed
