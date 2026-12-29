@@ -492,7 +492,14 @@ could not be told. The data is erased in all three. After `UNLINK_FAILED` the ph
 owner removes it there or WhatsApp expires it.
 
 Every step can be repeated, and a removal that failed is finished by asking again. Nothing is published about the
-removal. An account identifier is never used again.
+removal.
+
+**The same account identifier can be registered again after the removal answered 200, for any number.** It is then a new
+account: its desired-state revision and its event sequence start over, and the events from before the Redis transport
+finds it are not published. A removal that has not answered may have erased the rows but not yet the streams or the
+objects, which the new account would share. So the caller waits for the answer, repeats a removal that failed until it
+answers 200, and only then registers. It never repeats the removal after that, because it would erase the new account
+while that one is off.
 
 **No result arrives after a removal for commands still open**: their events and the account's streams are erased with it.
 An interrupted command of an account that stays off has no result either, because it only ends at a next start that may
