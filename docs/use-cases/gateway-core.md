@@ -324,7 +324,8 @@ in the request logs. Remote account/operation results must match the route's aut
   returns the account; another number conflicts (409). Enabling it stays a desired-state change.
 - `DELETE /v1/accounts/{workspaceId}/{accountId}`: removes an account that is off, as in
   [Account removal](#account-removal). It conflicts (409) while the account is enabled, still stopping or named in the
-  operator configuration. An account the gateway does not have answers 200 with `NOT_LINKED`, never 404.
+  operator configuration, with the code `CONFLICT`, and while it has events not copied to Redis yet, with the code
+  `EVENTS_PENDING`. An account the gateway does not have answers 200 with `NOT_LINKED`, never 404.
 - `GET /v1/accounts/{workspaceId}/{accountId}/groups`: every group chat the account takes part in,
   as `group.list` answers it.
 - `GET /v1/accounts/{workspaceId}/{accountId}/commands/{requestId}`: durable command outcome.
@@ -478,11 +479,12 @@ advertised as an exactly-once external-effect guarantee.
 
 1. It refuses an account that is enabled, whose ownership is still held, or that the operator configuration names (an
    account, a Redis binding or a webhook destination), which would come back on the next start.
-2. It takes the exclusive ownership, without publishing an event.
+2. It takes the exclusive ownership, without publishing an event, and refuses with `EVENTS_PENDING` while an event of the
+   account is not in its Redis streams yet. Nothing was changed.
 3. If the account has a linked device, it connects to WhatsApp only to unlink it. That connection handles no message,
    state or credential and skips the identity check. It has 30 seconds to connect and 10 to send the unlink.
-4. It deletes the rows of every account table in one transaction, which fails if the account was enabled meanwhile, and
-   then truncates SQLite's write-ahead log.
+4. It deletes the rows of every account table in one transaction, which fails if the account was enabled or got an event
+   meanwhile, and then truncates SQLite's write-ahead log.
 5. It deletes the account's three Redis streams, after the transport's work in progress ended.
 6. With object storage, it deletes the objects under `media/whatsapp/{workspaceId}/{accountId}/` and no other. The
    credential needs permission to list the bucket and to delete objects.
@@ -493,6 +495,12 @@ owner removes it there or WhatsApp expires it.
 
 Every step can be repeated, and a removal that failed is finished by asking again. Nothing is published about the
 removal.
+
+**The gateway never erases an event that it has not copied to Redis.** The copying goes on while an account is off, so
+`EVENTS_PENDING` only delays the removal: usually for less than a second, and while Redis is down for as long as that
+lasts. The caller reads what arrives and asks again. An event in the streams counts as copied whether or not a consumer
+read it, so the caller reads its stream to the end before it asks. Without the Redis transport, or for an account that
+no binding serves, there is nothing to wait for. Waiting webhook deliveries do not delay a removal and are erased.
 
 **The same account identifier can be registered again after the removal answered 200, for any number.** It is then a new
 account: its desired-state revision and its event sequence start over, and the events from before the Redis transport

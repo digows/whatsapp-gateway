@@ -25,7 +25,11 @@ import { z } from "zod";
 import type { GatewayCommandIngress } from "../../application/command-ingress.ts";
 import type { GatewayGroupDirectory, GatewayQueryService } from "../../application/query-service.ts";
 import { GatewayAuthorizationError, type GatewayPrincipal } from "../../domain/authorization.ts";
-import { GatewayConflictError, GatewayResourceUnavailableError } from "../../domain/errors.ts";
+import {
+  GatewayConflictError,
+  GatewayEventsPendingError,
+  GatewayResourceUnavailableError,
+} from "../../domain/errors.ts";
 import type { GatewayFleetStore } from "../../domain/fleet-store.ts";
 import type { GatewayStore } from "../../domain/gateway-store.ts";
 import type { MediaStreamReader } from "../../domain/media-stream.ts";
@@ -353,6 +357,7 @@ export class GatewayHttpTransport
       let failure: HttpFailure;
       if (error instanceof HttpFailure) failure = error;
       else if (error instanceof GatewayAuthorizationError) failure = new HttpFailure(403, "FORBIDDEN");
+      else if (error instanceof GatewayEventsPendingError) failure = new HttpFailure(409, "EVENTS_PENDING");
       else if (error instanceof GatewayConflictError) failure = new HttpFailure(409, "CONFLICT");
       else if (error instanceof GatewayResourceUnavailableError) failure = new HttpFailure(404, "NOT_FOUND");
       else

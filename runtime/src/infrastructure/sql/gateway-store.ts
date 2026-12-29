@@ -21,7 +21,11 @@ import { type Selectable, sql, type Transaction } from "kysely";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { AcceptedOutboundPart } from "../../domain/accepted-outbound-part.ts";
-import { GatewayConflictError, GatewayResourceUnavailableError } from "../../domain/errors.ts";
+import {
+  GatewayConflictError,
+  GatewayEventsPendingError,
+  GatewayResourceUnavailableError,
+} from "../../domain/errors.ts";
 import {
   type AccountLease,
   type AuthenticationMutation,
@@ -68,9 +72,9 @@ export class SqlGatewayStore implements GatewayStore
   }
   /**
    * Erases everything the database holds of an account that is off, under its exclusive ownership. It publishes nothing:
-   * the account's own events are erased with it.
+   * the account's own events are erased with it, once these streams have all of them.
    */
-  async eraseAccount(lease: AccountLease): Promise<void>
+  async eraseAccount(lease: AccountLease, streams: readonly string[]): Promise<void>
   {
     await this.transaction(async transaction =>
     {
@@ -79,6 +83,7 @@ export class SqlGatewayStore implements GatewayStore
         .where("workspace_id", "=", this.workspaceId).where("account_id", "=", lease.accountId)
         .executeTakeFirst();
       if (desired?.enabled === 1) throw new GatewayConflictError("Account is enabled");
+      await this.assertPublished(transaction, lease.accountId, streams);
       for (const table of accountTables)
       {
         await transaction.deleteFrom(table).where("workspace_id", "=", this.workspaceId)
@@ -87,6 +92,29 @@ export class SqlGatewayStore implements GatewayStore
       await transaction.deleteFrom("account").where("workspace_id", "=", this.workspaceId)
         .where("id", "=", lease.accountId).execute();
     });
+  }
+  async assertEventsPublished(accountId: string, streams: readonly string[]): Promise<void>
+  {
+    await this.transaction(async transaction => this.assertPublished(transaction, accountId, streams));
+  }
+  /** Only these streams count: the position of a stream that is no longer published, as after a new prefix, stays. */
+  private async assertPublished(
+    transaction: GatewayTransaction,
+    accountId: string,
+    streams: readonly string[],
+  ): Promise<void>
+  {
+    if (!streams.length) return;
+    const pending = await transaction.selectFrom("stream_cursor").innerJoin(
+      "public_event",
+      join =>
+        join.onRef("public_event.workspace_id", "=", "stream_cursor.workspace_id")
+          .onRef("public_event.account_id", "=", "stream_cursor.account_id")
+          .onRef("public_event.sequence", ">", "stream_cursor.position"),
+    ).select("public_event.id").where("stream_cursor.workspace_id", "=", this.workspaceId)
+      .where("stream_cursor.account_id", "=", accountId).where("stream_cursor.stream_name", "in", streams)
+      .limit(1).executeTakeFirst();
+    if (pending) throw new GatewayEventsPendingError();
   }
   discardErasedLog(): void
   {

@@ -146,7 +146,7 @@ export function createGatewayOpenApi()
             ),
             ...errors,
             "409": jsonResponse(
-              "Account is enabled, still stopping or named in the operator configuration",
+              "Account is enabled, still stopping or named in the operator configuration (CONFLICT), or has events not copied to Redis yet (EVENTS_PENDING): repeat it once they are",
               "GatewayHttpError",
             ),
           },

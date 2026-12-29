@@ -435,6 +435,19 @@ export class GatewayRedisTransport
     );
     if (persisted[0] !== 1) throw new Error("Redis publication was not confirmed in local AOF");
   }
+  publishedStreams(requestedAccountId: string): readonly string[]
+  {
+    const accountId = GatewayIdentifierSchema.parse(requestedAccountId);
+    const configuration = this.configuration;
+    const served = this.workspacePrincipal !== undefined
+      || this.accountBindings.some(binding => binding.accountId === accountId);
+    if (!configuration.enabled || !served) return [];
+    const streams = gatewayStreamNames(configuration.prefix, {
+      workspaceId: this.store.workspaceId,
+      accountId,
+    });
+    return [streams.results, streams.events];
+  }
   /** Deletes the streams of an account already erased from the database, once no work here can create them again. */
   async removeAccount(requestedAccountId: string): Promise<void>
   {

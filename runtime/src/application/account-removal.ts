@@ -24,7 +24,10 @@ export interface RemovableAccountStore
   account(accountId: string): Promise<Account>;
   /** Takes the exclusive ownership without publishing anything. */
   acquireForRemoval(accountId: string): Promise<AccountLease>;
-  eraseAccount(lease: AccountLease): Promise<void>;
+  /** Refuses with GatewayEventsPendingError while one of these streams lacks an event of the account. */
+  assertEventsPublished(accountId: string, streams: readonly string[]): Promise<void>;
+  /** Erases the account, unless one of these streams lacks an event of it. */
+  eraseAccount(lease: AccountLease, streams: readonly string[]): Promise<void>;
   /** Leaves no copy of erased rows in the database's own files. */
   discardErasedLog(): void;
 }
@@ -34,11 +37,14 @@ export interface AccountDesiredState
 }
 export interface AccountStreamRemover
 {
+  /** The streams that this gateway copies the account's events to; none when it does not serve the account. */
+  publishedStreams(accountId: string): readonly string[];
   removeAccount(accountId: string): Promise<void>;
 }
 /**
  * Removes an account that is off: unlinks its device from WhatsApp and erases its data. The data is erased even when
  * WhatsApp could not be told. Every step can be repeated, so a removal that failed is finished by asking for it again.
+ * An event not yet copied to Redis is never erased: until it is copied, the removal is refused.
  */
 export class AccountRemoval
 {
@@ -90,8 +96,11 @@ export class AccountRemoval
     try
     {
       if ((await this.fleet.desired(accountId)).enabled) throw new GatewayConflictError("Account is enabled");
+      const streams = this.streams.publishedStreams(accountId);
+      // Before the device is unlinked, so that a refusal changes nothing; the erasure checks it again.
+      await this.store.assertEventsPublished(accountId, streams);
       const device = await this.unlink(lease);
-      await this.store.eraseAccount(lease);
+      await this.store.eraseAccount(lease, streams);
       return device;
     }
     finally

@@ -19,6 +19,8 @@ import {
   type GatewayGroupEntry,
   type GatewayHistoryPage,
   type GatewayHistoryRequest,
+  type GatewayHttpError,
+  GatewayHttpErrorSchema,
   type GatewayMediaUploadResult,
   GatewayMediaUploadResultSchema,
   GatewayMediaUploadSchema,
@@ -52,7 +54,8 @@ export type GatewayHttpBody = GatewayRemoteRequest | AccountRegistrationRequest 
 /** A gateway HTTP response that was not successful; `status` tells a conflict (409) from other failures. */
 export class GatewayHttpStatusError extends Error
 {
-  constructor(readonly status: number)
+  /** `code` is the gateway's own reason; it is absent when the answer does not carry one that this version knows. */
+  constructor(readonly status: number, readonly code?: GatewayHttpError["code"])
   {
     super(`Gateway HTTP status ${status}`);
     this.name = "GatewayHttpStatusError";
@@ -187,8 +190,9 @@ export class GatewayHttpClient implements GatewayRemoteWire
   }
   /**
    * Removes an account that is off: unlinks its device and erases its data, streams and stored media. It fails with a 409
-   * status while the account is enabled, still stopping or in the gateway's configuration. Only a returned result means
-   * it was removed; after any failure it is safe to repeat, and an account the gateway does not have is NOT_LINKED.
+   * status while the account is enabled, still stopping or in the gateway's configuration, and with the code
+   * EVENTS_PENDING while it has events not copied to Redis yet: read the stream and repeat it. Only a returned result
+   * means it was removed; after any failure it is safe to repeat, and an account the gateway does not have is NOT_LINKED.
    */
   async removeAccount(scope: AccountScope): Promise<AccountRemovalResult>
   {
@@ -249,8 +253,8 @@ export class GatewayHttpClient implements GatewayRemoteWire
     });
     if (!response.ok)
     {
-      await response.body?.cancel();
-      throw new GatewayHttpStatusError(response.status);
+      const failure = GatewayHttpErrorSchema.safeParse(await response.json().catch(() => undefined));
+      throw new GatewayHttpStatusError(response.status, failure.data?.code);
     }
     return response.json();
   }

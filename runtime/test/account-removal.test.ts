@@ -8,7 +8,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import {
+  type AddressInfo,
+  connect as connectSocket,
+  createServer as createSocketServer,
+  type Socket,
+} from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import pino from "pino";
@@ -265,7 +270,56 @@ class ObjectStore
     await new Promise(resolve => this.server.close(resolve));
   }
 }
-const noStreams = { removeAccount: async () => undefined };
+/** A way to the test's Redis that can be cut, as when Redis goes down, and opened again. */
+class RedisPath
+{
+  private readonly sockets = new Set<Socket>();
+  private readonly target = new URL(redisUrl!);
+  private open = true;
+  private readonly server = createSocketServer(socket =>
+  {
+    if (!this.open)
+    {
+      socket.destroy();
+      return;
+    }
+    const upstream = connectSocket(Number(this.target.port || 6379), this.target.hostname);
+    for (const [one, other] of [[socket, upstream], [upstream, socket]] as const)
+    {
+      this.sockets.add(one);
+      one.on("error", () => undefined);
+      one.on("close", () =>
+      {
+        this.sockets.delete(one);
+        other.destroy();
+      });
+      one.pipe(other);
+    }
+  });
+  async start(): Promise<string>
+  {
+    await new Promise<void>(resolve => this.server.listen(0, "127.0.0.1", resolve));
+    const url = new URL(this.target);
+    url.hostname = "127.0.0.1";
+    url.port = String((this.server.address() as AddressInfo).port);
+    return url.toString();
+  }
+  cut(): void
+  {
+    this.open = false;
+    for (const socket of this.sockets) socket.destroy();
+  }
+  restore(): void
+  {
+    this.open = true;
+  }
+  async close(): Promise<void>
+  {
+    this.cut();
+    await new Promise(resolve => this.server.close(resolve));
+  }
+}
+const noStreams = { publishedStreams: () => [], removeAccount: async () => undefined };
 function removalOf(
   workspace: Workspace,
   connect: GatewayConnectionFactory = () => new ControlledConnection(),
@@ -498,16 +552,18 @@ for (const engine of engines)
             workspaceId,
             account: id => store.account(id),
             acquireForRemoval: id => store.acquireForRemoval(id),
-            eraseAccount: async lease =>
+            assertEventsPublished: (id, streams) => store.assertEventsPublished(id, streams),
+            eraseAccount: async (lease, streams) =>
             {
               fail("erase");
-              await store.eraseAccount(lease);
+              await store.eraseAccount(lease, streams);
             },
             discardErasedLog: () => store.discardErasedLog(),
           },
           workspace.fleet,
           () => new ControlledConnection(),
           {
+            publishedStreams: () => [],
             removeAccount: async () =>
             {
               fail("streams");
@@ -531,6 +587,137 @@ for (const engine of engines)
     finally
     {
       await objects.close();
+      await workspace.close();
+    }
+  });
+
+  test(`${engine} an event that waits for Redis delays the removal and is delivered before it`, async () =>
+  {
+    const workspace = await openWorkspace(engine);
+    const { store, workspaceId, fleet } = workspace;
+    const path = new RedisPath();
+    const prefix = `test:${randomUUID()}`;
+    const redis = createClient({ url: redisUrl, socket: { reconnectStrategy: false } });
+    redis.on("error", () => undefined);
+    const principal = new GatewayPrincipal("all", [{ workspaceId, accountIds: "*" }]);
+    const transport = new GatewayRedisTransport(
+      new SqlRedisStreamStore(store),
+      { enabled: true, url: await path.start(), prefix, accountRefreshMs: 60000 },
+      [{ accountId: "*", principal }],
+      silent,
+    );
+    const socket = new ControlledConnection();
+    const token = randomBytes(32).toString("hex");
+    const gateway = new Gateway(store, () => socket);
+    const http = new GatewayHttpTransport({ enabled: true, port: 0 }, [{
+      store,
+      commands: new GatewayCommandIngress(new SqlCommandInbox(store)),
+      gateway,
+      fleet,
+      removal: new AccountRemoval(store, fleet, () => socket, transport, null, new Set(), silent),
+    }], [{ token, principal }]);
+    const drain = async () =>
+    {
+      for (let published = 0; published < 200 && await transport.publishOnce(); published++);
+    };
+    try
+    {
+      const accountId = await populatedAccount(workspace);
+      const { events } = gatewayStreamNames(prefix, { workspaceId, accountId });
+      const states = async () =>
+        (await redis.xRange(events, "-", "+") ?? []).map(entry => JSON.parse(entry.message["payload"] ?? ""))
+          .filter(event => event.type === "com.digows.whatsapp.account.updated.v1")
+          .map(event => event.data.state);
+      await redis.connect();
+      await http.start();
+      const client = new GatewayHttpClient({ url: http.origin!, token });
+      await transport.start();
+      await transport.consumeOnce();
+      await drain();
+
+      path.cut();
+      const lease = await store.acquire(accountId);
+      await store.setState(lease, "CONNECTING");
+      await lease.release();
+      await assert.rejects(drain());
+      const before = await rowsOf(workspace, accountId);
+      for (let attempt = 0; attempt < 2; attempt++)
+      {
+        await assert.rejects(client.removeAccount({ workspaceId, accountId }), {
+          name: "GatewayHttpStatusError",
+          status: 409,
+          code: "EVENTS_PENDING",
+        });
+      }
+      assert.equal(socket.unlinked, 0, "a refused removal unlinked the device");
+      assert.deepEqual({ ...await rowsOf(workspace, accountId), account: [] }, { ...before, account: [] });
+      assert.deepEqual(await states(), []);
+
+      path.restore();
+      await drain();
+      assert.deepEqual(await states(), ["STOPPED", "CONNECTING"]);
+
+      // An event that arrives while WhatsApp is being told is not erased either.
+      socket.unlink = async () =>
+      {
+        await new SqlCommandInbox(store).submit(sendCommand(workspaceId, accountId, "while-unlinking"));
+        return "UNLINK_SENT";
+      };
+      await assert.rejects(client.removeAccount({ workspaceId, accountId }), { code: "EVENTS_PENDING" });
+      assert.equal((await rowsOf(workspace, accountId))["authentication"]?.length, 1);
+      await drain();
+
+      socket.unlink = async () => "UNLINK_SENT";
+      assert.equal((await client.removeAccount({ workspaceId, accountId })).device, "UNLINK_SENT");
+      for (const rows of Object.values(await rowsOf(workspace, accountId))) assert.deepEqual(rows, []);
+      assert.equal(await redis.exists(events), 0);
+    }
+    finally
+    {
+      await http.close();
+      await gateway.close();
+      await transport.close();
+      await path.close();
+      if (redis.isOpen) await redis.close();
+      await workspace.close();
+    }
+  });
+
+  test(`${engine} only the streams that the gateway publishes delay a removal`, async () =>
+  {
+    const workspace = await openWorkspace(engine);
+    const { store, workspaceId } = workspace;
+    try
+    {
+      // The positions of the fixture's streams never move, as after the operator changed the prefix.
+      const accountId = await populatedAccount(workspace);
+      await new SqlCommandInbox(store).submit(sendCommand(workspaceId, accountId, "never-published"));
+      const { results, events } = gatewayStreamNames("rows", { workspaceId, accountId });
+      const pending = { name: "GatewayEventsPendingError" };
+      await assert.rejects(store.assertEventsPublished(accountId, [results]), pending);
+      await assert.rejects(store.assertEventsPublished(accountId, [events]), pending);
+      const url = redisUrl!;
+      const own = new GatewayPrincipal("own", [{ workspaceId, accountIds: [accountId] }]);
+      const streams = new SqlRedisStreamStore(store);
+      const bound = new GatewayRedisTransport(
+        streams,
+        { enabled: true, url, prefix: "rows" },
+        [{ accountId, principal: own }],
+        silent,
+      );
+      assert.deepEqual(bound.publishedStreams(accountId), [results, events]);
+      assert.deepEqual(bound.publishedStreams(randomUUID()), []);
+      const off = new GatewayRedisTransport(
+        streams,
+        { enabled: false },
+        [{ accountId, principal: own }],
+        silent,
+      );
+      assert.deepEqual(off.publishedStreams(accountId), []);
+      assert.equal((await removalOf(workspace).remove(accountId)).device, "UNLINK_SENT");
+    }
+    finally
+    {
       await workspace.close();
     }
   });
@@ -621,10 +808,10 @@ test("the unlink connection tells WhatsApp and reports nothing it receives", asy
       }),
     );
     const erase = store.eraseAccount.bind(store);
-    store.eraseAccount = async lease =>
+    store.eraseAccount = async (lease, streams) =>
     {
       observed.push(await rowsOf(workspace, accountId));
-      await erase(lease);
+      await erase(lease, streams);
     };
     assert.equal((await removal.remove(accountId)).device, "UNLINK_SENT");
     assert.equal(sockets[0]?.loggedOut, true);

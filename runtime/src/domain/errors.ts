@@ -23,6 +23,15 @@ export class GatewayConflictError extends Error
     this.name = "GatewayConflictError";
   }
 }
+/** The account still has events that were not copied to Redis; it can be removed once they are. */
+export class GatewayEventsPendingError extends GatewayConflictError
+{
+  constructor()
+  {
+    super("Account has events not copied to Redis yet");
+    this.name = "GatewayEventsPendingError";
+  }
+}
 export class GatewayResourceUnavailableError extends Error
 {
   constructor(message: string)

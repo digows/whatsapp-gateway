@@ -12,6 +12,7 @@ export const GatewayHttpErrorSchema = z.strictObject({
     "FORBIDDEN",
     "INVALID_REQUEST",
     "CONFLICT",
+    "EVENTS_PENDING",
     "NOT_FOUND",
     "UNAVAILABLE",
     "PAYLOAD_TOO_LARGE",
