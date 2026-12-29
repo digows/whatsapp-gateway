@@ -19,6 +19,8 @@ export class NativeSocketFixture
   /** The subject each group's metadata carries; a group not listed fails like an unknown group. */
   readonly groupSubjects = new Map<string, string>();
   readonly groupQueries: string[] = [];
+  /** When set, a metadata query fails with it, as WhatsApp's refusal, a rate limit or a timeout does. */
+  groupFailure: Error | undefined;
   /** The numbers a pairing code was requested for, and the code each request returns. */
   readonly pairingCodeRequests: string[] = [];
   pairingCode = "K7QX2M9P";
@@ -60,6 +62,7 @@ export class NativeSocketFixture
       groupMetadata: async (jid: string) =>
       {
         this.groupQueries.push(jid);
+        if (this.groupFailure) throw this.groupFailure;
         const subject = this.groupSubjects.get(jid);
         if (subject === undefined) throw new Error("item-not-found");
         return { id: jid, subject, participants: [] };
@@ -91,6 +94,11 @@ export class NativeSocketFixture
         options?: MiscMessageGenerationOptions,
       ) =>
       {
+        // Like Baileys, a group send asks WhatsApp for the group unless the configuration already has it.
+        if (recipient.endsWith("@g.us") && !await configuration.cachedGroupMetadata?.(recipient))
+        {
+          await this.socket.groupMetadata(recipient);
+        }
         this.sent.push({ recipient, content, options });
         return { key: { id: options?.messageId, remoteJid: recipient, fromMe: true } };
       },
