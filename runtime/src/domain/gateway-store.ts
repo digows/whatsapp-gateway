@@ -88,5 +88,6 @@ export interface GatewayStore
     sourceId: string,
     work: () => Promise<MediaReference>,
   ): Promise<MediaReference>;
-  pace(lease: AccountLease, policy: PacingPolicy): Promise<number>;
+  /** Counts one part and tells how long to wait; `alreadyStarted` when WhatsApp accepted a part of the message. */
+  pace(lease: AccountLease, policy: PacingPolicy, alreadyStarted: boolean): Promise<number>;
 }

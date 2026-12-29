@@ -7,6 +7,7 @@ import {
   migrateGatewayStorage,
   openGatewayStorage,
   PostgresStorageConfigurationSchema,
+  revertGatewayStorage,
   type StorageConfiguration,
 } from "../../infrastructure/sql/storage.ts";
 
@@ -52,6 +53,18 @@ export async function migrateGatewayRuntimeStorage(
     await mkdir(configuration.directory, { recursive: true, mode: 0o700 });
   }
   for (const storage of selected) await migrateGatewayStorage(storage);
+}
+/** Returns every configured storage to the previous version's schema; run it with every gateway stopped. */
+export async function revertGatewayRuntimeStorage(
+  input: unknown,
+  workspaceIds: readonly string[],
+): Promise<void>
+{
+  const configuration = GatewayRuntimeStorageConfigurationSchema.parse(input);
+  for (const storage of selectedStorageConfigurations(configuration, workspaceIds))
+  {
+    await revertGatewayStorage(storage);
+  }
 }
 export async function verifyGatewayRuntimeStorage(
   input: unknown,

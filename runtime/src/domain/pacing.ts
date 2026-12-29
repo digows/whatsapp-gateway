@@ -60,9 +60,10 @@ export class AccountPacing
       );
     }
   }
-  reserve(now: number, random = Math.random()): PacingRecord
+  /** Counts and spaces one part. A message `alreadyStarted` goes on past the day's limit, so it is not left in part. */
+  reserve(now: number, random = Math.random(), alreadyStarted = false): PacingRecord
   {
-    this.assertFits(now, 1);
+    if (!alreadyStarted) this.assertFits(now, 1);
     const { startedAt, date, count } = this.use(now);
     let scheduled = Math.max(now, this.record.nextSendAt);
     let recent = this.record.recentTimes.filter(time => time > scheduled - this.policy.sendRatePeriodMs);

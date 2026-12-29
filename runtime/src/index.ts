@@ -7,6 +7,7 @@ export { AccountLease, type GatewayStore } from "./domain/gateway-store.ts";
 export {
   migrateGatewayStorage,
   openGatewayStorage,
+  revertGatewayStorage,
   type StorageConfiguration,
 } from "./infrastructure/sql/storage.ts";
 
@@ -74,5 +75,6 @@ export {
   GatewayRuntimeStorageConfigurationSchema,
   gatewayWorkspaceStorageConfiguration,
   migrateGatewayRuntimeStorage,
+  revertGatewayRuntimeStorage,
   verifyGatewayRuntimeStorage,
 } from "./application/configuration/storage-configuration.ts";

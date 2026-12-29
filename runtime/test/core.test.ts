@@ -93,6 +93,10 @@ test("account pacing enforces both the rolling window and first-day quota", () =
   record = new AccountPacing(record, policy).reserve(now, 0);
   assert.equal(record.recentTimes.at(-1), now + 60000);
   assert.throws(() => new AccountPacing(record, policy).reserve(now), /Daily send limit/);
+  // The rest of a message already started still counts and still waits its turn.
+  const continued = new AccountPacing(record, policy).reserve(now, 0, true);
+  assert.equal(continued.dailyCount, 4);
+  assert.equal(continued.recentTimes.at(-1), now + 61500);
   const evening = now + 20 * 3600000;
   assert.throws(
     () => new AccountPacing(record, policy).assertFits(evening, 1),

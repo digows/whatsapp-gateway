@@ -241,9 +241,12 @@ class HostedAccount
           throw error;
         }
         await this.activities.get(prepared.recipientAddress)?.stop();
-        await delay(await this.store.pace(this.lease, this.configuration), undefined, {
-          signal: this.controller.signal,
-        });
+        const waitMs = await this.store.pace(
+          this.lease,
+          this.configuration,
+          operation.acceptedParts > 0,
+        );
+        await delay(waitMs, undefined, { signal: this.controller.signal });
         const typing = await this.typing(prepared.recipientAddress);
         await typing.start(this.configuration.sendTimeoutMs);
         try

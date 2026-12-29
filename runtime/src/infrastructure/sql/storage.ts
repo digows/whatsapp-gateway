@@ -1,7 +1,7 @@
 import { GatewayIdentifierSchema } from "@digows/whatsapp-gateway-contracts";
 import Database from "better-sqlite3";
 import { Kysely, PostgresDialect, sql, SqliteDialect } from "kysely";
-import { closeSync, constants, fstatSync, openSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import pg from "pg";
 import pino, { type Logger } from "pino";
@@ -80,6 +80,7 @@ const tenantTables = [
   "message_snapshot",
 ];
 const schemaVersion = 11;
+const previousSchemaVersion = 10;
 type SqliteDatabase = InstanceType<typeof Database>;
 
 export class GatewayStorage
@@ -724,6 +725,69 @@ export async function migrateGatewayStorage(input: unknown): Promise<void>
   {
     await connection.end();
   }
+}
+/**
+ * Returns the storage from this version's schema to the previous one, for a gateway of the previous version to start on
+ * it. Storage already on the previous schema is left as it is, and any other version is refused.
+ */
+export async function revertGatewayStorage(input: unknown): Promise<void>
+{
+  const configuration = StorageConfigurationSchema.parse(input);
+  if (configuration.engine === "sqlite")
+  {
+    if (!existsSync(configuration.filename)) throw new Error("SQLite storage to revert does not exist");
+    ensurePrivateFile(configuration.filename);
+    const migration = await readFile(
+      new URL("../../../migrations/down/sqlite/010_daily_limit_refusal.sql", import.meta.url),
+      "utf8",
+    );
+    const database = new Database(configuration.filename, { timeout: 1000 });
+    try
+    {
+      database.pragma("foreign_keys = ON");
+      database.pragma("locking_mode = EXCLUSIVE");
+      assertSqliteWorkspace(database, configuration.workspaceId, true);
+      database.transaction(() =>
+      {
+        if (needsRevert(database.prepare("SELECT version FROM schema_version").all()))
+        {
+          database.exec(migration);
+        }
+      })();
+    }
+    finally
+    {
+      database.close();
+    }
+    return;
+  }
+  const connection = new pg.Client({ connectionString: configuration.url });
+  try
+  {
+    await connection.connect();
+    await connection.query("SELECT pg_advisory_lock(hashtextextended('gateway:migrations',0))");
+    if (needsRevert((await connection.query("SELECT version FROM gateway.schema_version")).rows))
+    {
+      await connection.query(
+        await readFile(
+          new URL("../../../migrations/down/011_daily_limit_refusal.sql", import.meta.url),
+          "utf8",
+        ),
+      );
+    }
+  }
+  finally
+  {
+    await connection.end();
+  }
+}
+function needsRevert(rows: unknown): boolean
+{
+  const versions = z.array(z.object({
+    version: z.union([z.literal(schemaVersion), z.literal(previousSchemaVersion)]),
+  })).length(1).safeParse(rows);
+  if (!versions.success) throw new Error("Unsupported gateway schema version; nothing was reverted");
+  return versions.data[0]?.version === schemaVersion;
 }
 function assertSqliteWorkspace(database: SqliteDatabase, workspaceId: string, requireBinding: boolean): void
 {

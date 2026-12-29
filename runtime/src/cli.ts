@@ -5,6 +5,7 @@ import { componentLogger, createRuntimeLogger } from "./application/configuratio
 import { GatewayRuntimeConfigurationSchema } from "./application/configuration/runtime-configuration.ts";
 import {
   migrateGatewayRuntimeStorage,
+  revertGatewayRuntimeStorage,
   verifyGatewayRuntimeStorage,
 } from "./application/configuration/storage-configuration.ts";
 import { GatewayRuntime } from "./application/runtime.ts";
@@ -30,13 +31,15 @@ async function main(): Promise<void>
   if (arguments_.length === 1 && arguments_[0] === "--help")
   {
     process.stdout.write(
-      "whatsapp-gateway [serve|migrate|verify-storage] --config <operator.json>\nGATEWAY_CONFIG may supply the explicit configuration path.\n",
+      "whatsapp-gateway [serve|migrate|migrate-down|verify-storage] --config <operator.json>\nGATEWAY_CONFIG may supply the explicit configuration path.\n",
     );
     return;
   }
   const first = arguments_[0];
   const command = first && !first.startsWith("--") ? arguments_.shift() : "serve";
-  if (command !== "serve" && command !== "migrate" && command !== "verify-storage")
+  if (
+    command !== "serve" && command !== "migrate" && command !== "migrate-down" && command !== "verify-storage"
+  )
   {
     throw new GatewayCliFailure("UNSUPPORTED_COMMAND");
   }
@@ -83,6 +86,15 @@ async function main(): Promise<void>
       configuration.workspaces.map(value => value.workspaceId),
     );
     logger.info({ event: "storage_migration_completed", storageEngine: configuration.storage.engine });
+    return;
+  }
+  if (command === "migrate-down")
+  {
+    await revertGatewayRuntimeStorage(
+      configuration.storage,
+      configuration.workspaces.map(value => value.workspaceId),
+    );
+    logger.info({ event: "storage_reversion_completed", storageEngine: configuration.storage.engine });
     return;
   }
   if (command === "verify-storage")

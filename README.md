@@ -125,7 +125,8 @@ Migrations are explicit and versioned under [runtime/migrations](runtime/migrati
 [daily limit refusal](runtime/migrations/011_daily_limit_refusal.sql) with its
 [SQLite counterpart](runtime/migrations/sqlite/010_daily_limit_refusal.sql). Apply them once with an
 administrative configuration, then serve with a restricted runtime configuration. Startup verifies
-the schema without migrating. Backend selection does not convert legacy data or copy it between engines.
+the schema without migrating. `migrate-down` returns the storage to the previous schema before going back to 4.5; see
+[the 4.6.0 notes](docs/releases/4.6.0.md). Backend selection does not convert legacy data or copy it between engines.
 
 The operator SQLite configuration now requires `storage.directory`; the old global `storage.filename`
 configuration is rejected. The CLI migrates/verifies every configured workspace file. PostgreSQL

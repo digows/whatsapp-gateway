@@ -651,13 +651,14 @@ export class SqlGatewayStore implements GatewayStore
       recentTimes: z.array(z.number().finite()).parse(jsonValue(row.recent_times)),
     }, policy);
   }
-  async pace(lease: AccountLease, policy: PacingPolicy): Promise<number>
+  async pace(lease: AccountLease, policy: PacingPolicy, alreadyStarted: boolean): Promise<number>
   {
     return this.transaction(async transaction =>
     {
       await this.assertOwnership(transaction, lease);
       const now = Date.now();
-      const pacing = (await this.pacing(transaction, lease, policy)).reserve(now);
+      const pacing = (await this.pacing(transaction, lease, policy))
+        .reserve(now, undefined, alreadyStarted);
       await transaction.updateTable("pacing").set({
         next_send_at: new Date(pacing.nextSendAt).toISOString(),
         started_at: new Date(pacing.startedAt).toISOString(),

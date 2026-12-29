@@ -275,6 +275,111 @@ for (const engine of ["sqlite", "postgresql"] as const)
   });
 }
 
+for (const engine of ["sqlite", "postgresql"] as const)
+{
+  test(`${engine} an album interrupted by a restart goes out whole although the daily limit was reached meanwhile`, async () =>
+  {
+    const directory = await mkdtemp(join(temporaryRoot, "gateway-album-limit-"));
+    const workspaceId = randomUUID();
+    const configuration: StorageConfiguration = engine === "sqlite"
+      ? { engine, workspaceId, filename: join(directory, "album.sqlite"), mode: "local" }
+      : { engine, url: postgresUrl, mode: "cluster" };
+    await migrateGatewayStorage(configuration);
+    const storage = await openGatewayStorage(configuration);
+    const store = storage.workspace(workspaceId);
+    const { accountId } = await store.createAccount();
+    const sockets: ControlledConnection[] = [];
+    const gateway = new Gateway(store, () =>
+    {
+      const socket = new ControlledConnection();
+      sockets.push(socket);
+      return socket;
+    }, { minimumDelayMs: 0, maximumDelayMs: 0, typingDelayMs: 0, dailyMaximum: 3 });
+    const inbox = new SqlCommandInbox(store);
+    const principal = new GatewayPrincipal("fixture", [{ workspaceId, accountIds: "*" }]);
+    const ingress = new GatewayCommandIngress(inbox);
+    const worker = new GatewayCommandWorker(inbox, gateway);
+    const part = {
+      contentKind: "IMAGE" as const,
+      media: {
+        storageKey: `media/whatsapp/${workspaceId}/${accountId}/photo.jpg`,
+        contentType: "image/jpeg",
+        byteSize: 1,
+      },
+    };
+    const album = (key: string) => ({
+      channel: "WHATSAPP" as const,
+      contentKind: "ALBUM" as const,
+      senderAddress: "100@s.whatsapp.net",
+      recipientAddress: "200@s.whatsapp.net",
+      idempotencyKey: key,
+      parts: [part, part],
+    });
+    const submit = async (key: string): Promise<string> =>
+    {
+      const requestId = randomUUID();
+      const message = album(key);
+      await ingress.submit(principal, {
+        apiVersion: "1",
+        workspaceId,
+        accountId,
+        requestId,
+        type: "send",
+        message,
+      });
+      return requestId;
+    };
+    const used = () =>
+      store.transaction(transaction =>
+        transaction.selectFrom("pacing").select("daily_count").where("workspace_id", "=", workspaceId)
+          .where("account_id", "=", accountId).executeTakeFirstOrThrow()
+      );
+    const reachLimit = () =>
+      store.transaction(transaction =>
+        transaction.updateTable("pacing").set({
+          daily_date: new Date().toISOString().slice(0, 10),
+          daily_count: 3,
+        }).where("workspace_id", "=", workspaceId).where("account_id", "=", accountId).execute()
+      );
+    try
+    {
+      await gateway.start(accountId);
+      const previous = await gateway.ownership(accountId);
+      const started = await submit("started");
+      assert.ok(await inbox.claim(previous));
+      const operation = await store.reserve(previous, album("started"), 3);
+      operation.dispatch(0);
+      await store.save(previous, operation);
+      operation.accept(0);
+      await store.save(previous, operation);
+      await reachLimit();
+      await gateway.restart(accountId);
+      const lease = await gateway.ownership(accountId);
+      assert.equal(await worker.runOne(lease), true);
+      const result = await inbox.result(accountId, started);
+      assert.equal(result.state, "COMPLETED");
+      if (result.response?.type !== "send") throw new Error("Send response required");
+      assert.equal(result.response.result.state, "ACCEPTED");
+      assert.equal(result.response.result.acceptedParts, 3);
+      assert.deepEqual(
+        sockets.flatMap(socket => socket.sent).map(prepared => prepared.options?.messageId),
+        operation.nativeIds.slice(1),
+      );
+      assert.equal((await used()).daily_count, 5);
+      // One that WhatsApp accepted no part of is still refused.
+      const refused = await submit("not-started");
+      assert.equal(await worker.runOne(lease), true);
+      assert.equal((await inbox.result(accountId, refused)).failure, "DAILY_LIMIT");
+      assert.equal((await used()).daily_count, 5);
+    }
+    finally
+    {
+      await gateway.close();
+      await storage.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
 test("PostgreSQL independent producers route concurrent durable requests to the exclusive remote owner", async () =>
 {
   const configuration: StorageConfiguration = { engine: "postgresql", url: postgresUrl, mode: "cluster" };

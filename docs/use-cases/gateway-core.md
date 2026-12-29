@@ -36,6 +36,11 @@ supported backend. Changing configuration does not transfer data between engines
 not tenant-owned. Unknown versions fail instead of being reset. Migration does not convert legacy
 authentication directories or old deployments. PostgreSQL migration calls serialize on an advisory lock.
 
+`revertGatewayStorage()`, the CLI's `migrate-down`, returns schema 11 to 10 with the scripts under
+`runtime/migrations/down`, for a 4.5 gateway to start on the same storage. It runs in one transaction with every
+gateway stopped, rewrites the recorded daily limit refusals in events and webhooks as `EXECUTION_FAILED`, changes
+nothing on schema 10 and refuses any other version. It never creates a storage.
+
 `openGatewayStorage()` verifies the actual schema version/required columns and driver capabilities
 before exposing scoped stores. PostgreSQL requires the qualified server version, a non-superuser,
 non-BYPASSRLS runtime role, forced RLS on every tenant table and the expected workspace policies.
@@ -500,7 +505,8 @@ refused before anything is reserved: it has no operation, no `operation.updated.
 command ends FAILED with `DAILY_LIMIT` and `retryAt`, the start of the next UTC day, and the clients reject it
 with `GatewayDailyLimitError`. The caller keeps the message and sends it from `retryAt` on with the same
 operation key; the gateway does not send it by itself. A send that already has an accepted operation still
-returns it, whatever the day's count.
+returns it, whatever the day's count. A message that WhatsApp already accepted a part of is finished in the same way
+after a restart: its remaining parts count and wait their turn, but the day's limit does not stop them.
 
 `retryAt` is present only on that refusal. Consumers before 4.6 reject any key or failure they do not know, and
 one unreadable record stops their stream reader, so every consumer of a gateway is updated before the gateway.
@@ -836,7 +842,7 @@ consumer archive. OpenAPI and AsyncAPI describe the common owning schemas.
 and verifies each selected SQLite workspace file or the shared PostgreSQL storage, creates per-workspace gateways, ingress/query services, embedded
 fleet participants and optional Redis/webhook loops. Configuration is external and explicit through
 `--config` or `GATEWAY_CONFIG`; there is no implicit `.env`, old auth-directory or database fallback.
-The CLI has `serve`, `migrate`, `verify-storage` and `--help`; migration is a separate administrative
+The CLI has `serve`, `migrate`, `migrate-down`, `verify-storage` and `--help`; migration is a separate administrative
 operation and ordinary startup never upgrades a schema. Config failures expose safe categories,
 not raw configuration or secret-bearing validation messages.
 
