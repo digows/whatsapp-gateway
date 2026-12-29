@@ -492,8 +492,16 @@ could not be told. The data is erased in all three. After `UNLINK_FAILED` the ph
 owner removes it there or WhatsApp expires it.
 
 Every step can be repeated, and a removal that failed is finished by asking again. Nothing is published about the
-removal. An account identifier is never used again. PostgreSQL's own files and backups follow its administration, and
-so do copies of the SQLite file.
+removal. An account identifier is never used again.
+
+**No result arrives after a removal for commands still open**: their events and the account's streams are erased with it.
+An interrupted command of an account that stays off has no result either, because it only ends at a next start that may
+never come. So the caller closes its own pending sends when it turns an account off or removes it.
+
+**On PostgreSQL the data is not erased at once.** The rows can no longer be read, but their bytes stay in the table files
+until vacuum clears them and the space is used again, in the write-ahead log until it is recycled, and in archived logs
+and backups for as long as the operator keeps those. The longest of these retentions is how long erased data can survive.
+Copies of the SQLite file made before the removal also keep it until they are deleted.
 
 ## Send flow and recovery
 
