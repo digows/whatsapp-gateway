@@ -456,3 +456,70 @@ test("an export is refused, and writes no file, while a gateway still owns an ac
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("an owner that writes a key and stops while an export is starting has that key in the file", async () =>
+{
+  const directory = await mkdtemp(join(temporaryRoot, "gateway-copy-race-"));
+  const database = await isolatedDatabase();
+  const configuration = {
+    engine: "postgresql",
+    url: database.runtimeUrl,
+    mode: "cluster",
+    ...testSchemaSetting,
+  } as const;
+  const storage = await openGatewayStorage(configuration);
+  const admin = new pg.Client({ connectionString: database.adminUrl });
+  await admin.connect();
+  try
+  {
+    const workspaceId = randomUUID();
+    const workspace = storage.workspace(workspaceId);
+    const { accountId } = await workspace.createAccount();
+    const lease = await workspace.acquire(accountId);
+    const key = { category: "session", keyId: "race" } as const;
+    await workspace.writeAuthentication(lease, [{ ...key, serializedValue: "older" }]);
+    // Hold the export on its first read, the schema version, while the owner still runs.
+    const versionTable = `${admin.escapeIdentifier(testDatabaseSchema)}.schema_version`;
+    await admin.query(`BEGIN; LOCK TABLE ${versionTable} IN ACCESS EXCLUSIVE MODE`);
+    const destination = join(directory, "race.sqlite");
+    const exporting = exportSqliteStorage(configuration, workspaceId, destination);
+    exporting.catch(() => undefined);
+    const deadline = Date.now() + 10_000;
+    while (
+      (await admin.query(
+        "SELECT count(*)::int waiting FROM pg_locks WHERE relation=$1::regclass AND NOT granted",
+        [`${testDatabaseSchema}.schema_version`],
+      )).rows[0].waiting === 0
+    )
+    {
+      assert.ok(Date.now() < deadline, "the export never reached the schema version");
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    await workspace.writeAuthentication(lease, [{ ...key, serializedValue: "newest" }]);
+    await lease.release();
+    await admin.query("COMMIT");
+    await exporting;
+    const copy = new Database(destination, { readonly: true, fileMustExist: true });
+    try
+    {
+      assert.deepEqual(
+        copy.prepare(
+          "SELECT serialized_value value FROM authentication WHERE account_id=? AND category=? AND key_id=?",
+        ).all(accountId, key.category, key.keyId),
+        [{ value: "newest" }],
+        "the file holds the last key the owner wrote",
+      );
+    }
+    finally
+    {
+      copy.close();
+    }
+  }
+  finally
+  {
+    await admin.end();
+    await storage.close();
+    await database.drop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
