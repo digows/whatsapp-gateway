@@ -327,6 +327,14 @@ export class BaileysConnection implements WhatsAppConnection
             await this.events?.state("STOPPED");
             return;
           }
+          // Another linked session took this one's place. Reconnecting would take it back, and two owners would keep
+          // replacing each other; the account stops as failed, keeping its credentials, until it is turned off and on.
+          if (code === DisconnectReason.connectionReplaced)
+          {
+            this.stopped = true;
+            await this.events?.state("FAILED");
+            return;
+          }
           this.reconnectStartedAt ??= Date.now();
           if (Date.now() - this.reconnectStartedAt >= 12 * 60 * 60 * 1000)
           {

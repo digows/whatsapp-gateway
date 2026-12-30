@@ -303,6 +303,79 @@ test("SQLite participant never reopens an interrupted unpaired socket without an
   }
 });
 
+for (const engine of ["sqlite", "postgresql"] as const)
+{
+  test(`${engine} a replaced session (440) stops as failed with its credentials, is not placed again, and resumes paired after off and on`, async () =>
+  {
+    const directory = await mkdtemp(join(temporaryRoot, "gateway-fleet-replaced-"));
+    const workspaceId = randomUUID();
+    const configuration: StorageConfiguration = engine === "sqlite"
+      ? { engine, workspaceId, filename: join(directory, "replaced.sqlite"), mode: "local" }
+      : { engine, url: postgresUrl, mode: "cluster", ...testSchemaSetting };
+    await migrateGatewayStorage(configuration);
+    const storage = await openGatewayStorage(configuration);
+    const store = storage.workspace(workspaceId);
+    const account = await store.createAccount();
+    const accountId = account.accountId;
+    const principal = new GatewayPrincipal("operator", [{ workspaceId, accountIds: "*" }]);
+    const sockets: NativeSocketFixture[] = [];
+    const connections: BaileysConnection[] = [];
+    const states: string[] = [];
+    const gateway = new Gateway(store, (_account, lease) =>
+    {
+      const connection = new BaileysConnection(store, lease, null, socketConfiguration =>
+      {
+        const socket = new NativeSocketFixture(socketConfiguration);
+        sockets.push(socket);
+        return socket.socket;
+      });
+      connections.push(connection);
+      return connection;
+    });
+    const fleetStore = new SqlFleetStore(store);
+    const participant = new GatewayFleetParticipant(fleetStore, gateway, { capacity: 1 });
+    const desired = { apiVersion: "1", workspaceId, accountId, enabled: true };
+    try
+    {
+      await participant.setDesired(principal, { ...desired, expectedRevision: 0 });
+      await participant.tick();
+      sockets[0]?.pair();
+      sockets[0]?.update("open");
+      await connections[0]?.drainEvents();
+      assert.equal((await store.account(accountId)).state, "CONNECTED");
+      const credentials = await store.readAuthentication(accountId, "credentials", "default");
+      assert.notEqual(credentials, null);
+      sockets[0]?.update("close", 440);
+      await connections[0]?.drainEvents();
+      assert.equal((await store.account(accountId)).state, "FAILED");
+      assert.deepEqual(await store.readAuthentication(accountId, "credentials", "default"), credentials);
+      await participant.tick();
+      await participant.tick();
+      assert.equal(sockets.length, 1);
+      assert.equal((await fleetStore.desired(accountId)).blockedRevision, 1);
+      await assert.rejects(gateway.ownership(accountId), /owned/);
+      await participant.setDesired(principal, { ...desired, expectedRevision: 1, enabled: false });
+      await participant.tick();
+      await participant.setDesired(principal, { ...desired, expectedRevision: 2 });
+      await participant.tick();
+      assert.equal(sockets.length, 2);
+      sockets[1]?.update("open");
+      await connections[1]?.drainEvents();
+      const resumed = await store.account(accountId);
+      states.push(resumed.state);
+      assert.deepEqual(states, ["CONNECTED"]);
+      assert.equal(resumed.qr, null);
+      assert.equal(resumed.pairingCode, null);
+    }
+    finally
+    {
+      await participant.close();
+      await storage.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
+
 test("PostgreSQL coordinator election is transaction-exclusive and workspace-scoped", async () =>
 {
   const configuration: StorageConfiguration = {

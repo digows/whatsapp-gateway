@@ -434,6 +434,11 @@ another number is a conflict. Configured accounts have no expected number.
 generation (a dedicated advisory-lock connection in PostgreSQL; a local lease under SQLite file
 exclusivity) before creating the Baileys connection. Concurrent starts in one Gateway share that
 start; another owner is rejected. A failed connection factory releases the acquired connection.
+In PostgreSQL the lock connection uses TCP keepalive, and every 5 seconds the owner confirms on that connection that
+PostgreSQL still holds its account lock. A check that fails or gets no answer within 5 seconds logs
+`gateway_account_lock_lost` and loses the lease, which closes the WhatsApp socket, before the lock connection is
+ended. A connection that drops without a word therefore stops its socket within about 10 seconds, instead of staying
+up while PostgreSQL frees the lock and another owner connects the same number.
 
 The state is STOPPED, CONNECTING, AWAITING_PAIRING, CONNECTED, LOGGED_OUT or FAILED.
 QR observations retain their PNG data URL in private account state. The unpaired attempt has a
@@ -455,8 +460,11 @@ last 4 digits of the refused number, such as `wrong-number:8841`, until the next
 number is never kept, published or logged.
 Authentication/Signal writes are serialized and generation checked. A successful scan followed by
 native restart-required (515) recreates the socket using the saved identity even when Baileys'
-`registered` flag remains false. Logout (401) clears revoked authentication. Other paired closes
-use bounded reconnection; no full historical-chat download is requested. The stream error that closes
+`registered` flag remains false. Logout (401) clears revoked authentication. A close because another
+session replaced this one (440) ends FAILED and keeps the credentials, as the 12-hour reconnection limit does:
+reconnecting would take the number back, and two owners would keep replacing each other. Like any FAILED session it
+blocks its revision until the account is turned off and on, and then it connects with the saved credentials, without
+a QR code. Other paired closes use bounded reconnection; no full historical-chat download is requested. The stream error that closes
 a connection is logged with the reason element's name, its `type` and the stream code, so a logout
 WhatsApp initiates can be told apart from a replaced or removed device without logging addresses or
 keys. Signal sessions are never written to the console: the libsignal dependency is patched to drop

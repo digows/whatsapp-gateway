@@ -60,6 +60,12 @@ interface LockResult
 {
   acquired: boolean;
 }
+interface HeldLockResult
+{
+  held: number;
+}
+/** How often an owner confirms on its lock connection that PostgreSQL still holds its account lock. */
+const lockCheckIntervalMs = 5000;
 interface ServerVersion
 {
   server_version_num: string;
@@ -457,6 +463,7 @@ export class GatewayStorage
     let connection: pg.Client | undefined;
     let lease: AccountLease | undefined;
     let lost = false;
+    let lockCheck: NodeJS.Timeout | undefined;
     try
     {
       if (this.configuration.engine === "postgresql")
@@ -466,10 +473,15 @@ export class GatewayStorage
           connectionTimeoutMillis: 5000,
           query_timeout: 10000,
           statement_timeout: 10000,
+          // A connection that drops without a word would otherwise look alive while PostgreSQL frees the lock.
+          keepAlive: true,
+          keepAliveInitialDelayMillis: lockCheckIntervalMs,
         });
         const invalidate = (): void =>
         {
+          clearInterval(lockCheck);
           lost = true;
+          // Losing the lease closes the WhatsApp socket before the lock connection itself is given up.
           lease?.lose();
         };
         connection.on("error", invalidate);
@@ -487,6 +499,7 @@ export class GatewayStorage
       const resource = connection;
       lease = new AccountLease(store.workspaceId, accountId, generation, async () =>
       {
+        clearInterval(lockCheck);
         try
         {
           await resource?.end();
@@ -497,6 +510,7 @@ export class GatewayStorage
         }
       });
       this.leases.set(identity, lease);
+      if (resource) lockCheck = this.checkLock(resource, lease);
       return lease;
     }
     catch (error)
@@ -511,6 +525,54 @@ export class GatewayStorage
       }
       throw error;
     }
+  }
+  /**
+   * Confirms every few seconds, on the lock connection itself, that PostgreSQL still holds the account lock. A check
+   * that fails or does not answer in time loses the lease first, which closes the WhatsApp socket, and only then ends
+   * the lock connection.
+   */
+  private checkLock(connection: pg.Client, lease: AccountLease): NodeJS.Timeout
+  {
+    let checking = false;
+    const timer = setInterval(() =>
+    {
+      if (checking || !lease.alive) return;
+      checking = true;
+      let timeout: NodeJS.Timeout | undefined;
+      const unanswered = new Promise<never>((_resolve, reject) =>
+      {
+        timeout = setTimeout(
+          () => reject(new Error("Account lock check did not answer")),
+          lockCheckIntervalMs,
+        );
+      });
+      void Promise.race([
+        connection.query<HeldLockResult>(
+          "SELECT count(*)::int held FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid() AND granted",
+        ),
+        unanswered,
+      ]).then(result =>
+      {
+        if ((result.rows[0]?.held ?? 0) === 0) throw new Error("Account lock is no longer held");
+      }).catch(() =>
+      {
+        clearInterval(timer);
+        if (!lease.alive) return;
+        this.logger.error({
+          event: "gateway_account_lock_lost",
+          workspaceId: lease.workspaceId,
+          accountId: lease.accountId,
+        });
+        lease.lose();
+        void connection.end().catch(() => undefined);
+      }).finally(() =>
+      {
+        clearTimeout(timeout);
+        checking = false;
+      });
+    }, lockCheckIntervalMs);
+    timer.unref();
+    return timer;
   }
   async close(): Promise<void>
   {

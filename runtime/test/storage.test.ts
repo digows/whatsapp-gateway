@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdtemp, rm, symlink } from "node:fs/promises";
+import { createServer, type Server, Socket } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
@@ -448,6 +449,94 @@ test("PostgreSQL storage refuses a schema that is not a lowercase identifier bef
       openGatewayStorage({ engine: "postgresql", url: "postgres://unused", mode: "cluster", schema }),
       /schema/,
     );
+  }
+});
+
+/** Relays TCP to PostgreSQL until told to go silent: then it drops every byte and keeps the connections open. */
+class SilentRelay
+{
+  private readonly server: Server;
+  private readonly connections = new Set<Socket>();
+  private silent = false;
+  constructor(private readonly target: URL)
+  {
+    this.server = createServer(client =>
+    {
+      const upstream = new Socket();
+      this.connections.add(client).add(upstream);
+      upstream.connect(Number(target.port || 5432), target.hostname);
+      client.on("data", data =>
+      {
+        if (!this.silent) upstream.write(data);
+      });
+      upstream.on("data", data =>
+      {
+        if (!this.silent) client.write(data);
+      });
+      for (const socket of [client, upstream]) socket.on("error", () => undefined);
+      client.on("close", () => upstream.destroy());
+      upstream.on("close", () => client.destroy());
+    });
+  }
+  async listen(): Promise<URL>
+  {
+    await new Promise<void>(resolve => this.server.listen(0, "127.0.0.1", resolve));
+    const address = this.server.address();
+    if (!address || typeof address === "string") throw new Error("Relay address unavailable");
+    const relayed = new URL(this.target);
+    relayed.hostname = "127.0.0.1";
+    relayed.port = String(address.port);
+    return relayed;
+  }
+  goSilent(): void
+  {
+    this.silent = true;
+  }
+  async close(): Promise<void>
+  {
+    for (const socket of this.connections) socket.destroy();
+    await new Promise<void>(resolve => this.server.close(() => resolve()));
+  }
+}
+
+test("a PostgreSQL owner whose lock connection goes silent loses the account within two lock checks", async () =>
+{
+  const relay = new SilentRelay(new URL(postgresUrl));
+  let storage: Awaited<ReturnType<typeof openGatewayStorage>> | undefined;
+  try
+  {
+    storage = await openGatewayStorage({
+      engine: "postgresql",
+      url: (await relay.listen()).toString(),
+      mode: "cluster",
+      ...testSchemaSetting,
+    });
+    const workspace = storage.workspace(randomUUID());
+    const account = await workspace.createAccount();
+    const lease = await workspace.acquire(account.accountId);
+    let lostAt: number | undefined;
+    lease.onLost = () =>
+    {
+      lostAt = Date.now();
+    };
+    await new Promise(resolve => setTimeout(resolve, 6000));
+    assert.equal(lease.alive, true, "a healthy lock connection keeps the account");
+    const silentAt = Date.now();
+    relay.goSilent();
+    while (lostAt === undefined && Date.now() - silentAt < 16000)
+    {
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+    assert.equal(lease.alive, false);
+    assert.ok(
+      lostAt !== undefined && lostAt - silentAt <= 11000,
+      `lost after ${(lostAt ?? Date.now()) - silentAt} ms`,
+    );
+  }
+  finally
+  {
+    await relay.close();
+    await storage?.close().catch(() => undefined);
   }
 });
 
