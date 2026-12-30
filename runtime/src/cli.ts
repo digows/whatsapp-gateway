@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 import pino from "pino";
+import {
+  MissingEnvironmentVariableError,
+  resolveEnvironmentValues,
+} from "./application/configuration/environment-values.ts";
 import { componentLogger, createRuntimeLogger } from "./application/configuration/logging.ts";
 import { GatewayRuntimeConfigurationSchema } from "./application/configuration/runtime-configuration.ts";
 import {
@@ -17,10 +21,11 @@ type GatewayCliFailureCode =
   | "CONFIG_REQUIRED"
   | "CONFIG_UNREADABLE"
   | "CONFIG_INVALID_JSON"
+  | "CONFIG_ENV_MISSING"
   | "CONFIG_INVALID";
 class GatewayCliFailure extends Error
 {
-  constructor(readonly code: GatewayCliFailureCode)
+  constructor(readonly code: GatewayCliFailureCode, readonly variable?: string)
   {
     super(code);
     this.name = "GatewayCliFailure";
@@ -92,6 +97,15 @@ async function main(): Promise<void>
   catch
   {
     throw new GatewayCliFailure("CONFIG_INVALID_JSON");
+  }
+  try
+  {
+    input = resolveEnvironmentValues(input, process.env);
+  }
+  catch (error)
+  {
+    if (!(error instanceof MissingEnvironmentVariableError)) throw error;
+    throw new GatewayCliFailure("CONFIG_ENV_MISSING", error.variable);
   }
   const parsed = GatewayRuntimeConfigurationSchema.safeParse(input);
   if (!parsed.success) throw new GatewayCliFailure("CONFIG_INVALID");
@@ -181,5 +195,6 @@ void main().catch(error =>
     event: "runtime_start_failed",
     failure: describeWhatsAppError(error),
     ...(error instanceof GatewayCliFailure ? { cliFailure: error.code } : {}),
+    ...(error instanceof GatewayCliFailure && error.variable ? { variable: error.variable } : {}),
   });
 });

@@ -977,6 +977,12 @@ The CLI has `serve`, `migrate`, `migrate-down`, `verify-storage` and `--help`; m
 operation and ordinary startup never upgrades a schema. Config failures expose safe categories,
 not raw configuration or secret-bearing validation messages.
 
+Any text value of the configuration can be `{"env": "NAME"}`, an object with that one key. The CLI replaces it with
+the environment variable of that name before it validates the configuration, so every field accepts it. A missing or
+empty variable fails with `CONFIG_ENV_MISSING` and the variable's name, never a value. An object with `env` and another
+key is left as written, and the strict contract rejects it. It is optional, and an embedded `GatewayRuntime` receives
+its values already resolved.
+
 Configured accounts are provisioned idempotently. An omitted `enabled` preserves durable intent;
 an explicit value updates it only if different. Restart does not issue a fresh enabled revision to
 bypass a blocked pairing attempt. Desired-state CAS remains the operator boundary for new intent.

@@ -115,6 +115,10 @@ node runtime/dist/cli.js serve --config /absolute/path/gateway.json
 invalid grants and unsupported backends fail. The CLI does not load `.env` or old authentication
 directories. Keep configuration private: it may contain tokens, database URLs and object-store keys.
 
+To keep those out of the file, write any text value as `{"env": "NAME"}` and the CLI reads it from that environment
+variable, for example `"httpToken": {"env": "GATEWAY_HTTP_TOKEN"}`. A missing or empty variable stops the CLI with
+`CONFIG_ENV_MISSING` and the variable's name.
+
 Migrations are explicit and versioned under [runtime/migrations](runtime/migrations), including
 [gateway-observed history](runtime/migrations/008_message_history.sql) and its
 [SQLite counterpart](runtime/migrations/sqlite/007_message_history.sql), followed by schema 9
