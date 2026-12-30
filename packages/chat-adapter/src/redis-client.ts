@@ -34,7 +34,15 @@ export interface GatewayRedisClientConfiguration extends AccountScope
   /** Stable, exclusive to this consumer application instance; separate from the gateway group. */
   readonly resultGroup: string;
   readonly timeoutMs?: number;
+  /** How long every consumer of another result group must have been idle before it is removed; tests shorten it. */
+  readonly staleGroupMs?: number;
 }
+/**
+ * A live reader reads every 25 ms, and its longest gap between two reads is one request timeout (at most 300 s) or
+ * the 30 s after which results are claimed back. A group none of whose consumers has tried to read for far longer
+ * than that belongs to an instance that ended without closing its client.
+ */
+const defaultStaleGroupMs = 10 * 60 * 1000;
 interface PendingResponse
 {
   readonly request: GatewayRemoteRequest;
@@ -49,6 +57,7 @@ export class GatewayRedisClient implements GatewayRemoteWire
   private readonly streams;
   private readonly consumer = randomUUID();
   private readonly timeoutMs: number;
+  private readonly staleGroupMs: number;
   private readonly pending = new Map<string, PendingResponse>();
   private starting: Promise<void> | undefined;
   private loop: Promise<void> | undefined;
@@ -62,6 +71,7 @@ export class GatewayRedisClient implements GatewayRemoteWire
     this.streams = gatewayStreamNames(configuration.prefix ?? "gateway:v1", this.scope);
     z.string().min(1).max(128).parse(configuration.resultGroup);
     this.timeoutMs = z.number().int().positive().max(300000).parse(configuration.timeoutMs ?? 120000);
+    this.staleGroupMs = z.number().int().positive().parse(configuration.staleGroupMs ?? defaultStaleGroupMs);
     this.client = createClient({
       url: configuration.url,
       disableOfflineQueue: true,
@@ -78,22 +88,51 @@ export class GatewayRedisClient implements GatewayRemoteWire
     this.starting ??= (async () =>
     {
       await this.client.connect();
-      try
-      {
-        await this.client.xGroupCreate(this.streams.results, this.configuration.resultGroup, "0-0", {
-          MKSTREAM: true,
-        });
-      }
-      catch (error)
-      {
-        if (!(error instanceof Error) || !error.message.startsWith("BUSYGROUP ")) throw error;
-      }
+      await this.createGroup();
+      await this.removeStaleGroups().catch(() => undefined);
       this.loop = this.readResults();
       void this.loop.catch(() =>
         this.failPending("Redis result reader failed; preserve operation identities")
       );
     })();
     await this.starting;
+  }
+  /** Creates this client's group with its consumer, so that the group is never seen without one. */
+  private async createGroup(): Promise<void>
+  {
+    try
+    {
+      // From the end: a result written before this client started answers a request of another client, and a
+      // group started at the beginning would read the whole retained stream for nothing.
+      await this.client.xGroupCreate(this.streams.results, this.configuration.resultGroup, "$", {
+        MKSTREAM: true,
+      });
+    }
+    catch (error)
+    {
+      if (!(error instanceof Error) || !error.message.startsWith("BUSYGROUP ")) throw error;
+    }
+    await this.client.xGroupCreateConsumer(
+      this.streams.results,
+      this.configuration.resultGroup,
+      this.consumer,
+    );
+  }
+  /**
+   * Removes the result groups of instances that ended without closing their client: Redis would otherwise keep each
+   * one, with its pending results, forever. A group with no consumer is left alone, since its age is unknown.
+   */
+  private async removeStaleGroups(): Promise<void>
+  {
+    for (const group of await this.client.xInfoGroups(this.streams.results))
+    {
+      if (group.name === this.configuration.resultGroup || group.consumers === 0) continue;
+      const consumers = await this.client.xInfoConsumers(this.streams.results, group.name);
+      if (consumers.length && consumers.every(consumer => consumer.idle > this.staleGroupMs))
+      {
+        await this.client.xGroupDestroy(this.streams.results, group.name).catch(() => undefined);
+      }
+    }
   }
   async request(input: GatewayRemoteRequest): Promise<GatewayRemoteResponse>
   {
@@ -141,6 +180,30 @@ export class GatewayRedisClient implements GatewayRemoteWire
     if (persisted[0] !== 1) throw new Error("Redis request was not confirmed in local AOF");
   }
   private async readResults(): Promise<void>
+  {
+    while (!this.controller.signal.aborted)
+    {
+      try
+      {
+        await this.readResultsInGroup();
+        return;
+      }
+      catch (error)
+      {
+        // Another instance took this group for an abandoned one, after a pause longer than its limit. The results
+        // written meanwhile are gone, so what is pending fails and keeps its operation key for a lookup.
+        if (
+          !(error instanceof Error) || !error.message.startsWith("NOGROUP ") || this.controller.signal.aborted
+        )
+        {
+          throw error;
+        }
+        this.failPending("Redis result group was removed; preserve operation identities");
+        await this.createGroup();
+      }
+    }
+  }
+  private async readResultsInGroup(): Promise<void>
   {
     let cursor = "0-0";
     while (!this.controller.signal.aborted)
@@ -249,6 +312,13 @@ export class GatewayRedisClient implements GatewayRemoteWire
     this.failPending("Redis gateway client closed; preserve operation identities");
     await this.starting?.catch(() => undefined);
     await this.loop?.catch(() => undefined);
+    if (this.client.isReady)
+    {
+      // The group is this instance's own: left behind, Redis would keep it, and its pending results, forever.
+      await this.client.xGroupDestroy(this.streams.results, this.configuration.resultGroup).catch(() =>
+        undefined
+      );
+    }
     if (this.client.isOpen) await this.client.close();
   }
 }

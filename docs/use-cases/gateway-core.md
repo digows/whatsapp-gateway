@@ -742,7 +742,14 @@ the original request identity; no fresh-key retry is performed. Redis result
 intake correlates request IDs in a stable consumer group configured for that
 application instance. Do not share that result group between independent clients:
 they have independent outstanding-request maps. Redis failure is explicit; reopen
-the client to reconnect and inspect/retry original operation keys.
+the client to reconnect and inspect/retry original operation keys. The group is created
+with its consumer at the end of the results stream, so it never reads results written
+before the client started, and `close()` removes it. A starting client also removes
+every other result group of its stream whose consumers have all been idle for more than
+10 minutes: a live reader tries to read every 25 ms, so such a group belongs to an
+instance that ended without closing its client. A client that finds its own group
+removed fails what is pending, keeping its operation keys, recreates the group and
+goes on.
 
 One Adapter serves either one account or every registered account of one workspace.
 The single-account Adapter is constructed with its workspace, account, client and
