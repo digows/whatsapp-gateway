@@ -1,5 +1,6 @@
 import { Parser } from "@asyncapi/parser";
 import { GatewayCloudEventSchema, gatewayStreamNames } from "@digows/whatsapp-gateway-contracts";
+import { sql } from "kysely";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -19,7 +20,7 @@ import {
   type StorageConfiguration,
 } from "../src/infrastructure/sql/storage.ts";
 import { ControlledConnection } from "./support/controlled-connection.ts";
-import { testSchemaSetting } from "./support/database-schema.ts";
+import { testDatabaseSchema, testSchemaSetting } from "./support/database-schema.ts";
 const temporaryRoot = process.env["TMPDIR"];
 const postgresUrl = process.env["GATEWAY_TEST_DATABASE_URL"];
 const redisUrl = process.env["GATEWAY_TEST_REDIS_URL"];
@@ -535,6 +536,74 @@ test("Redis publishes the waiting entries of a stream together, in order, up to 
   }
 });
 
+for (const engine of ["sqlite", "postgresql"] as const)
+{
+  test(`${engine} an idle publisher writes nothing, and an event written meanwhile goes out on its next run`, async () =>
+  {
+    const directory = await mkdtemp(join(temporaryRoot, "gateway-redis-idle-"));
+    const workspaceId = randomUUID();
+    const configuration: StorageConfiguration = engine === "sqlite"
+      ? { engine, workspaceId, filename: join(directory, "idle.sqlite"), mode: "local" }
+      : { engine, url: postgresUrl, mode: "cluster", ...testSchemaSetting };
+    await migrateGatewayStorage(configuration);
+    const storage = await openGatewayStorage(configuration);
+    const store = storage.workspace(workspaceId);
+    const { accountId } = await store.createAccount();
+    const prefix = `test:${randomUUID()}`;
+    const { events } = gatewayStreamNames(prefix, { workspaceId, accountId });
+    const transport = new GatewayRedisTransport(new SqlRedisStreamStore(store), {
+      enabled: true,
+      url: redisUrl,
+      prefix,
+    }, [{ accountId, principal: new GatewayPrincipal("fixture", [{ workspaceId, accountIds: "*" }]) }]);
+    const client = createClient({ url: redisUrl, socket: { reconnectStrategy: false } });
+    client.on("error", () => undefined);
+    // What the lock the publisher used to take wrote each time: a new version of the account row in PostgreSQL, and
+    // a changed row on SQLite's only connection.
+    const writes = () =>
+      store.transaction(async transaction =>
+        (await (engine === "sqlite"
+          ? sql<{ version: string }>`SELECT total_changes() AS version`
+          : sql<{ version: string }>`SELECT xmin::text AS version FROM ${
+            sql.table(`${testDatabaseSchema}.account`)
+          }
+            WHERE workspace_id=${workspaceId} AND id=${accountId}`).execute(transaction)).rows[0]?.version
+      );
+    const lease = await store.acquire(accountId);
+    try
+    {
+      await client.connect();
+      await transport.start();
+      await store.setState(lease, "CONNECTED", "100@s.whatsapp.net");
+      for (let index = 0; index < 20 && await transport.publishOnce(); index++)
+      {
+        /* Publish what is waiting. */
+      }
+      const published = (await client.xRange(events, "-", "+") ?? []).length;
+      assert.ok(published > 0);
+      const before = await writes();
+      for (let index = 0; index < 20; index++) assert.equal(await transport.publishOnce(), false);
+      assert.equal(await writes(), before, "an idle run writes nothing");
+      await store.setState(lease, "LOGGED_OUT");
+      // The new event goes out within the next runs: one moves the results cursor past it, one publishes it.
+      let runs = 0;
+      while (runs < 5 && await transport.publishOnce()) runs++;
+      assert.ok(runs >= 1 && runs <= 2, `published in ${String(runs)} runs`);
+      const states = (await client.xRange(events, "-", "+") ?? []).slice(published).map(entry =>
+        GatewayCloudEventSchema.parse(JSON.parse(entry.message["payload"]!))
+      ).flatMap(event => event.type === "com.digows.whatsapp.account.updated.v1" ? [event.data.state] : []);
+      assert.deepEqual(states, ["LOGGED_OUT"]);
+    }
+    finally
+    {
+      await transport.close();
+      await lease.release();
+      if (client.isOpen) await client.close();
+      await storage.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+}
 test("Redis publishing a batch again never takes an account back to an earlier state", async () =>
 {
   const directory = await mkdtemp(join(temporaryRoot, "gateway-redis-state-"));

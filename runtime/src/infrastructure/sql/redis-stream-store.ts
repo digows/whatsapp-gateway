@@ -204,6 +204,37 @@ export class SqlRedisStreamStore implements RedisStreamStore
       return receipt;
     });
   }
+  /**
+   * Whether the stream has events after its cursor and no live claim, read without locking the account. Every loop
+   * asks each stream of every account this every 100 ms; locking the account to find nothing wrote a row each time.
+   * It only decides whether to lock: the locked transaction checks all of it again, so an event committed meanwhile
+   * is published on the next run.
+   */
+  private async mayPublish(accountId: string, stream: string): Promise<boolean>
+  {
+    return this.store.transaction(async transaction =>
+    {
+      const cursor = await transaction.selectFrom("stream_cursor").select(["position", "lease_until"]).where(
+        "workspace_id",
+        "=",
+        this.workspaceId,
+      ).where("account_id", "=", accountId).where("stream_name", "=", stream).executeTakeFirst();
+      // A missing cursor is the locked transaction's to report.
+      if (!cursor) return true;
+      if (cursor.lease_until)
+      {
+        const now = await this.store.databaseTime(transaction);
+        if (new Date(cursor.lease_until).getTime() > now.getTime()) return false;
+      }
+      const next = await transaction.selectFrom("public_event").select("sequence").where(
+        "workspace_id",
+        "=",
+        this.workspaceId,
+      ).where("account_id", "=", accountId).where("sequence", ">", cursor.position).limit(1)
+        .executeTakeFirst();
+      return next !== undefined;
+    });
+  }
   async publication(
     requestedAccountId: string,
     stream: string,
@@ -212,6 +243,7 @@ export class SqlRedisStreamStore implements RedisStreamStore
   ): Promise<StreamPublicationWork>
   {
     const accountId = GatewayIdentifierSchema.parse(requestedAccountId);
+    if (!(await this.mayPublish(accountId, stream))) return { claim: null, advanced: false };
     return this.store.transaction(async transaction =>
     {
       await this.lockAccount(transaction, accountId);

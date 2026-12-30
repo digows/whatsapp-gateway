@@ -180,7 +180,9 @@ transitions remain visible. `SqlGatewayEventLog.after(accountId, sequence, limit
 committed events in per-account sequence, with stable IDs across process/storage reopen. There is
 no global cross-account order. This trusted in-process reader does not replace transport authentication.
 The log is not automatically trimmed in this increment; future delivery-state retention must not delete
-this history/idempotency or rescan it to recreate successful webhook deliveries. Public SQL retention and webhook delivery are implemented; Redis publication uses separate SQL cursors.
+this history/idempotency or rescan it to recreate successful webhook deliveries. Public SQL retention and webhook delivery are implemented; Redis publication uses separate SQL cursors. Every 100 ms each
+instance looks, without locking, for events after each stream's cursor with no live claim; only then does it lock the
+account and claim them, so an idle account costs reads and no writes.
 No delivery guarantee is inferred from the CloudEvents format itself.
 
 Within wire API 1, the current contracts read every payload a released gateway emits, so a gateway and its
