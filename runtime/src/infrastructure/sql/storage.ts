@@ -36,12 +36,12 @@ export const StorageConfigurationSchema = z.discriminatedUnion("engine", [
 ]);
 export type StorageConfiguration = z.infer<typeof StorageConfigurationSchema>;
 export type StorageEngine = StorageConfiguration["engine"];
-type PostgresStorageConfiguration = z.infer<typeof PostgresStorageConfigurationSchema>;
-function databaseSchema(configuration: PostgresStorageConfiguration): string
+export type PostgresStorageConfiguration = z.infer<typeof PostgresStorageConfigurationSchema>;
+export function databaseSchema(configuration: PostgresStorageConfiguration): string
 {
   return configuration.schema ?? defaultDatabaseSchema;
 }
-function quotedSchema(schema: string): string
+export function quotedSchema(schema: string): string
 {
   return `"${schema}"`;
 }
@@ -113,7 +113,7 @@ const tenantTables = [
   "stream_cursor",
   "message_snapshot",
 ];
-const schemaVersion = 11;
+export const schemaVersion = 11;
 const previousSchemaVersion = 10;
 type SqliteDatabase = InstanceType<typeof Database>;
 

@@ -93,6 +93,30 @@ Close gateways before closing their shared storage. The PostgreSQL convenience s
 compatibility before its first transaction. Core and Baileys authentication use the owning store/lease
 ports, not PostgreSQL client types. Serialized Baileys credentials/Signal keys remain private SQL data.
 
+## Copying a workspace between SQLite and PostgreSQL
+
+Selecting another engine never moves data, so moving a workspace is an explicit copy with the gateway stopped.
+`import-sqlite --config <operator.json> --source <workspace.sqlite>` copies one workspace file into the PostgreSQL
+storage of the configuration (its `schema` included); `export-sqlite --config <operator.json> --workspace <id>
+--destination <workspace.sqlite>` copies one workspace from PostgreSQL into a new file, the way back once PostgreSQL
+has exchanged messages and the old file no longer holds the current Signal sessions.
+
+- **What is copied:** every tenant table except `runtime`, whose rows describe the processes that were alive at the
+  source. `public_event` and `stream_cursor` move together, so publication resumes where it stopped. Values keep
+  their text: key rows byte for byte; uuid, jsonb, timestamptz and date are converted only in type. Timestamps
+  written to SQLite keep the UTC milliseconds form the SQLite code compares.
+- **The source is read only through SQLite**, by a read-only connection inside one read transaction. Writes still in
+  the WAL of a gateway that was killed are part of the copy, and nothing is checkpointed: the database file and its
+  WAL are left exactly as they were. A WAL index SQLite has to create next to the file is removed again.
+- **Refused:** a `-wal` without its database file (a copy that left the database behind), a file its gateway still
+  holds, a source or destination not at this version's schema, a PostgreSQL destination with any row in its gateway
+  tables, `runtime` included, and an SQLite destination that already exists.
+- **Checks before commit:** each table's row count, and the sha256 of every key row (`authentication`), must match
+  the source. A mismatch rolls the PostgreSQL transaction back; an export removes the file it created.
+- The import runs in one PostgreSQL transaction with the workspace setting row-level security reads, so the
+  restricted runtime role can run it. Nothing about keys or values is logged: the command reports the workspace,
+  the row count of each table and the number of key rows verified.
+
 ## Versioned durable command ingress
 
 `GatewayCommandSchema` owns version `1` send, presence and contact-lookup requests. Every command,

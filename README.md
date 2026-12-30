@@ -126,7 +126,11 @@ Migrations are explicit and versioned under [runtime/migrations](runtime/migrati
 [SQLite counterpart](runtime/migrations/sqlite/010_daily_limit_refusal.sql). Apply them once with an
 administrative configuration, then serve with a restricted runtime configuration. Startup verifies
 the schema without migrating. `migrate-down` returns the storage to the previous schema before going back to 4.5; see
-[the 4.6.0 notes](docs/releases/4.6.0.md). Backend selection does not convert legacy data or copy it between engines.
+[the 4.6.0 notes](docs/releases/4.6.0.md). Backend selection does not convert legacy data or copy it between engines;
+with the gateway stopped, `import-sqlite --config <operator.json> --source <workspace.sqlite>` copies one workspace
+file into PostgreSQL and `export-sqlite --config <operator.json> --workspace <id> --destination <workspace.sqlite>`
+copies it back into a new file. Both check every table's row count and every key row's sha256 before committing; see
+[the use case](docs/use-cases/gateway-core.md#copying-a-workspace-between-sqlite-and-postgresql).
 
 The operator SQLite configuration now requires `storage.directory`; the old global `storage.filename`
 configuration is rejected. The CLI migrates/verifies every configured workspace file. PostgreSQL

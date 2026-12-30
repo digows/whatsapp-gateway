@@ -10,6 +10,7 @@ import {
 } from "./application/configuration/storage-configuration.ts";
 import { GatewayRuntime } from "./application/runtime.ts";
 import { describeWhatsAppError } from "./domain/error-details.ts";
+import { exportSqliteStorage, importSqliteStorage } from "./infrastructure/sql/storage-copy.ts";
 type GatewayCliFailureCode =
   | "UNSUPPORTED_COMMAND"
   | "INVALID_ARGUMENTS"
@@ -31,7 +32,10 @@ async function main(): Promise<void>
   if (arguments_.length === 1 && arguments_[0] === "--help")
   {
     process.stdout.write(
-      "whatsapp-gateway [serve|migrate|migrate-down|verify-storage] --config <operator.json>\nGATEWAY_CONFIG may supply the explicit configuration path.\n",
+      "whatsapp-gateway [serve|migrate|migrate-down|verify-storage] --config <operator.json>\n"
+        + "whatsapp-gateway import-sqlite --config <operator.json> --source <workspace.sqlite>\n"
+        + "whatsapp-gateway export-sqlite --config <operator.json> --workspace <id> --destination <workspace.sqlite>\n"
+        + "GATEWAY_CONFIG may supply the explicit configuration path.\n",
     );
     return;
   }
@@ -39,19 +43,37 @@ async function main(): Promise<void>
   const command = first && !first.startsWith("--") ? arguments_.shift() : "serve";
   if (
     command !== "serve" && command !== "migrate" && command !== "migrate-down" && command !== "verify-storage"
+    && command !== "import-sqlite" && command !== "export-sqlite"
   )
   {
     throw new GatewayCliFailure("UNSUPPORTED_COMMAND");
   }
-  let filename = process.env["GATEWAY_CONFIG"];
-  if (arguments_.length)
+  const options = new Map<string, string>();
+  if (arguments_.length % 2 !== 0) throw new GatewayCliFailure("INVALID_ARGUMENTS");
+  for (let index = 0; index < arguments_.length; index += 2)
   {
-    if (arguments_.length !== 2 || arguments_[0] !== "--config" || !arguments_[1])
+    const name = arguments_[index];
+    const value = arguments_[index + 1];
+    if (!name?.startsWith("--") || !value || options.has(name))
     {
       throw new GatewayCliFailure("INVALID_ARGUMENTS");
     }
-    filename = arguments_[1];
+    options.set(name, value);
   }
+  const allowed = command === "import-sqlite"
+    ? ["--config", "--source"]
+    : command === "export-sqlite"
+    ? ["--config", "--workspace", "--destination"]
+    : ["--config"];
+  if ([...options.keys()].some(name => !allowed.includes(name)))
+  {
+    throw new GatewayCliFailure("INVALID_ARGUMENTS");
+  }
+  if (allowed.some(name => name !== "--config" && !options.has(name)))
+  {
+    throw new GatewayCliFailure("INVALID_ARGUMENTS");
+  }
+  const filename = options.get("--config") ?? process.env["GATEWAY_CONFIG"];
   if (!filename) throw new GatewayCliFailure("CONFIG_REQUIRED");
   let serialized: string;
   try
@@ -95,6 +117,24 @@ async function main(): Promise<void>
       configuration.workspaces.map(value => value.workspaceId),
     );
     logger.info({ event: "storage_reversion_completed", storageEngine: configuration.storage.engine });
+    return;
+  }
+  if (command === "import-sqlite" || command === "export-sqlite")
+  {
+    if (configuration.storage.engine !== "postgresql") throw new GatewayCliFailure("CONFIG_INVALID");
+    const report = command === "import-sqlite"
+      ? await importSqliteStorage(options.get("--source")!, configuration.storage)
+      : await exportSqliteStorage(
+        configuration.storage,
+        options.get("--workspace")!,
+        options.get("--destination")!,
+      );
+    logger.info({
+      event: command === "import-sqlite" ? "storage_import_completed" : "storage_export_completed",
+      workspaceId: report.workspaceId,
+      rows: report.rows,
+      keysVerified: report.keysVerified,
+    });
     return;
   }
   if (command === "verify-storage")
