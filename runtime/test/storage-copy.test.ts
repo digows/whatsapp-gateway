@@ -413,3 +413,46 @@ test("a gateway killed with writes still in its WAL copies them, and the source 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("an export is refused, and writes no file, while a gateway still owns an account of the workspace", async () =>
+{
+  const directory = await mkdtemp(join(temporaryRoot, "gateway-copy-running-"));
+  const database = await isolatedDatabase();
+  const configuration = {
+    engine: "postgresql",
+    url: database.runtimeUrl,
+    mode: "cluster",
+    ...testSchemaSetting,
+  } as const;
+  const storage = await openGatewayStorage(configuration);
+  try
+  {
+    const workspaceId = randomUUID();
+    const workspace = storage.workspace(workspaceId);
+    await workspace.createAccount();
+    const { accountId } = await workspace.createAccount();
+    const lease = await workspace.acquire(accountId);
+    const destination = join(directory, "running.sqlite");
+    await assert.rejects(
+      exportSqliteStorage(configuration, workspaceId, destination),
+      (error: unknown) => error instanceof StorageCopyRefusedError && /running gateway/.test(error.message),
+    );
+    for (const file of [destination, `${destination}-wal`, `${destination}-shm`])
+    {
+      assert.equal(existsSync(file), false);
+    }
+    assert.equal(lease.alive, true, "the refused export leaves the owner as it was");
+    await lease.release();
+    const exported = await exportSqliteStorage(configuration, workspaceId, destination);
+    assert.equal(exported.rows.account, 2);
+    // The export let go of every lock: the account can be owned again.
+    const again = await workspace.acquire(accountId);
+    await again.release();
+  }
+  finally
+  {
+    await storage.close();
+    await database.drop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

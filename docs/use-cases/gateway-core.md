@@ -109,13 +109,17 @@ has exchanged messages and the old file no longer holds the current Signal sessi
   the WAL of a gateway that was killed are part of the copy, and nothing is checkpointed: the database file and its
   WAL are left exactly as they were. A WAL index SQLite has to create next to the file is removed again.
 - **Refused:** a `-wal` without its database file (a copy that left the database behind), a file its gateway still
-  holds, a source or destination not at this version's schema, a PostgreSQL destination with any row in its gateway
+  holds, an export while any gateway still owns an account of the workspace (the export takes each account's lock
+  until it has read), a source or destination not at this version's schema, a PostgreSQL destination with any row in its gateway
   tables, `runtime` included, and an SQLite destination that already exists.
 - **Checks before commit:** each table's row count, and the sha256 of every key row (`authentication`), must match
   the source. A mismatch rolls the PostgreSQL transaction back; an export removes the file it created.
 - The import runs in one PostgreSQL transaction with the workspace setting row-level security reads, so the
   restricted runtime role can run it. Nothing about keys or values is logged: the command reports the workspace,
   the row count of each table and the number of key rows verified.
+
+- **Keep the source stopped while the copy is in use.** Both hold the same WhatsApp credentials: a gateway on each
+  replaces the other's session, and each replaced one ends FAILED.
 
 ## Versioned durable command ingress
 

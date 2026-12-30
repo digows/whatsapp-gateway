@@ -152,6 +152,35 @@ export async function importSqliteStorage(sourceFilename: string, input: unknown
  * exchanged messages. The destination must not exist; on any failure the file this created is removed. Before the
  * SQLite transaction commits, every table's row count and the sha256 of every key row must match.
  */
+/**
+ * Takes, on the export's own connection, the lock every gateway holds while it owns an account, for each account of
+ * the workspace, and keeps them until the snapshot is read. A gateway still holding one would go on using the same
+ * credentials as the file being written, and a gateway started from that file would replace its session.
+ */
+async function lockWorkspaceAccounts(
+  client: pg.Client,
+  configuration: PostgresStorageConfiguration,
+  workspaceId: string,
+): Promise<void>
+{
+  const accounts = await client.query<{ id: string }>(
+    `SELECT id FROM ${quotedSchema(databaseSchema(configuration))}.account WHERE workspace_id=$1 ORDER BY id`,
+    [workspaceId],
+  );
+  for (const { id } of accounts.rows)
+  {
+    const lock = await client.query<{ acquired: boolean }>(
+      "SELECT pg_try_advisory_lock(hashtextextended($1,0)) acquired",
+      [`${workspaceId}:${id}`],
+    );
+    if (!lock.rows[0]?.acquired)
+    {
+      throw new StorageCopyRefusedError(
+        "The workspace still has a running gateway; stop it before exporting",
+      );
+    }
+  }
+}
 export async function exportSqliteStorage(
   input: unknown,
   requestedWorkspaceId: string,
@@ -172,6 +201,7 @@ export async function exportSqliteStorage(
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     await client.query("SELECT set_config('gateway.workspace_id',$1,true)", [workspaceId]);
     await assertPostgresVersion(client, configuration);
+    await lockWorkspaceAccounts(client, configuration, workspaceId);
     const columns = await postgresColumns(client, configuration);
     const tables = {} as Record<CopiedTable, readonly Row[]>;
     for (const table of copiedTables)
@@ -186,6 +216,7 @@ export async function exportSqliteStorage(
     }
     const sourceKeys = await postgresKeys(client, configuration, workspaceId);
     await client.query("COMMIT");
+    await client.query("SELECT pg_advisory_unlock_all()");
     created = true;
     await migrateGatewayStorage({
       engine: "sqlite",
