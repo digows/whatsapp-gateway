@@ -27,6 +27,7 @@ import {
   openGatewayStorage,
 } from "../../../../runtime/src/infrastructure/sql/storage.ts";
 import { ControlledConnection } from "../../../../runtime/test/support/controlled-connection.ts";
+import { testSchemaSetting } from "../../../../runtime/test/support/database-schema.ts";
 import { WhatsAppGatewayAdapter } from "../../src/adapter.ts";
 import { GatewayRedisClient } from "../../src/redis-client.ts";
 import { GatewayHttpClient, GatewayRemoteClient } from "../../src/remote-client.ts";
@@ -68,7 +69,7 @@ export class RemoteFixture
         mode: "local" as const,
         filename: join(this.directory, "sdk.sqlite"),
       }
-      : { engine, mode: "cluster" as const, url: postgresUrl! };
+      : { engine, mode: "cluster" as const, ...testSchemaSetting, url: postgresUrl! };
     await migrateGatewayStorage(configuration);
     this.storage = await openGatewayStorage(configuration);
     const store = this.storage.workspace(this.workspaceId);

@@ -24,6 +24,7 @@ import { SqlCommandInbox } from "../src/infrastructure/sql/command-inbox.ts";
 import { SqlFleetStore } from "../src/infrastructure/sql/fleet-store.ts";
 import { openGatewayStorage, type StorageConfiguration } from "../src/infrastructure/sql/storage.ts";
 import { ControlledConnection } from "./support/controlled-connection.ts";
+import { testSchemaSetting } from "./support/database-schema.ts";
 const temporaryRoot = process.env["TMPDIR"];
 const postgresUrl = process.env["GATEWAY_TEST_DATABASE_URL"];
 const redisUrl = process.env["GATEWAY_TEST_REDIS_URL"];
@@ -92,7 +93,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
     const workspaceId = randomUUID();
     const runtimeStorage = engine === "sqlite"
       ? { engine, mode: "local", directory }
-      : { engine, mode: "cluster", url: postgresUrl };
+      : { engine, mode: "cluster", ...testSchemaSetting, url: postgresUrl };
     const storageConfiguration = gatewayWorkspaceStorageConfiguration(runtimeStorage, workspaceId);
     await migrateGatewayRuntimeStorage(runtimeStorage, [workspaceId]);
     const accountId = randomUUID();
@@ -262,7 +263,10 @@ test("operator configuration rejects unauthorized bindings and incompatible stor
     http: { enabled: false },
   };
   assert.throws(() =>
-    GatewayRuntimeConfigurationSchema.parse({ ...base, storage: { ...base.storage, mode: "cluster" } })
+    GatewayRuntimeConfigurationSchema.parse({
+      ...base,
+      storage: { ...base.storage, mode: "cluster", ...testSchemaSetting },
+    })
   );
   assert.throws(() =>
     GatewayRuntimeConfigurationSchema.parse({
@@ -281,6 +285,7 @@ test("runtime drain stops account placement while an accepted HTTP body is still
   const storageConfiguration: StorageConfiguration = {
     engine: "postgresql",
     mode: "cluster",
+    ...testSchemaSetting,
     url: postgresUrl,
   };
   const producer = await openGatewayStorage(storageConfiguration);

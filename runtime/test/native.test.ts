@@ -11,6 +11,7 @@ import { encodeWhatsAppMediaSource } from "../src/domain/media-source.ts";
 import type { IMediaRepository } from "../src/domain/media-storage.ts";
 import { BaileysConnection } from "../src/infrastructure/baileys/baileys-connection.ts";
 import { PostgresGatewayStore } from "../src/infrastructure/postgres/gateway-store.ts";
+import { testDatabaseSchema, testSchemaSetting } from "./support/database-schema.ts";
 import { NativeSocketFixture } from "./support/native-socket.ts";
 class Media implements IMediaRepository
 {
@@ -35,7 +36,7 @@ class Media implements IMediaRepository
 }
 const url = process.env["GATEWAY_TEST_DATABASE_URL"];
 if (!url) throw new Error("Owned disposable database required");
-const store = new PostgresGatewayStore(url, randomUUID());
+const store = new PostgresGatewayStore(url, randomUUID(), testSchemaSetting.schema);
 const accountId = randomUUID();
 const media = new Media();
 const connections: BaileysConnection[] = [];
@@ -68,7 +69,7 @@ for (const stateFailure of [false, true])
 {
   test(`native disconnect cancels pending typing and closes its socket with state failure ${stateFailure}`, async context =>
   {
-    const isolatedStore = new PostgresGatewayStore(url!, randomUUID());
+    const isolatedStore = new PostgresGatewayStore(url!, randomUUID(), testSchemaSetting.schema);
     const id = randomUUID();
     const localSockets: NativeSocketFixture[] = [];
     let connection: BaileysConnection;
@@ -594,7 +595,9 @@ test("an unsupported inbound message retains its failure and does not stop subse
     const rejected = await store.transaction(async client =>
       (await sql<
         Record<string, string>
-      >`SELECT count(*) FROM gateway.event WHERE account_id=${id} AND kind='NORMALIZATION_FAILED'`.execute(
+      >`SELECT count(*) FROM ${
+        sql.table(`${testDatabaseSchema}.event`)
+      } WHERE account_id=${id} AND kind='NORMALIZATION_FAILED'`.execute(
         client,
       )).rows[0]
     );

@@ -42,6 +42,7 @@ import {
 } from "../src/infrastructure/sql/storage.ts";
 import { SqlWebhookOutbox } from "../src/infrastructure/sql/webhook-outbox.ts";
 import { ControlledConnection } from "./support/controlled-connection.ts";
+import { testDatabaseSchema, testSchemaSetting } from "./support/database-schema.ts";
 import { NativeSocketFixture } from "./support/native-socket.ts";
 
 const temporaryRoot = process.env["TMPDIR"];
@@ -68,7 +69,7 @@ async function openWorkspace(engine: typeof engines[number]): Promise<Workspace>
   const filename = join(directory, "removal.sqlite");
   const configuration: StorageConfiguration = engine === "sqlite"
     ? { engine, workspaceId, filename, mode: "local" }
-    : { engine, url: postgresUrl!, mode: "cluster" };
+    : { engine, url: postgresUrl!, mode: "cluster", ...testSchemaSetting };
   await migrateGatewayStorage(configuration);
   const storage = await openGatewayStorage(configuration);
   const store = storage.workspace(workspaceId);
@@ -118,7 +119,9 @@ async function accountTables(workspace: Workspace): Promise<readonly string[]>
       >`SELECT m.name AS name FROM sqlite_master m JOIN pragma_table_info(m.name) c
           WHERE m.type='table' AND c.name='account_id' ORDER BY m.name`.execute(transaction)
       : await sql<{ name: string }>`SELECT table_name AS name FROM information_schema.columns
-          WHERE table_schema='gateway' AND column_name='account_id' ORDER BY table_name`.execute(transaction);
+          WHERE table_schema=${testDatabaseSchema} AND column_name='account_id' ORDER BY table_name`.execute(
+        transaction,
+      );
     return found.rows.map(row => row.name);
   });
 }
@@ -129,7 +132,7 @@ async function rowsOf(workspace: Workspace, accountId: string): Promise<Record<s
   {
     rows[table] = await workspace.store.transaction(async transaction =>
       (await sql`SELECT * FROM ${
-        sql.table(workspace.storage.engine === "sqlite" ? table : `gateway.${table}`)
+        sql.table(workspace.storage.engine === "sqlite" ? table : `${testDatabaseSchema}.${table}`)
       } WHERE workspace_id=${workspace.workspaceId}
         AND account_id=${accountId}`.execute(transaction)).rows
     );

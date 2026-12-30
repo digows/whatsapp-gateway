@@ -17,10 +17,18 @@ const SqliteConfigurationSchema = z.strictObject({
   workspaceId: GatewayIdentifierSchema,
   mode: z.enum(["local", "cluster"]),
 }).refine(value => value.mode === "local", "SQLite supports local mode only");
+/** The schema every gateway table lives in when the configuration names none. */
+export const defaultDatabaseSchema = "gateway";
+/** A lowercase PostgreSQL identifier, so it can always be written as the same quoted identifier. */
+export const DatabaseSchemaNameSchema = z.string().regex(
+  /^[a-z_][a-z0-9_]{0,62}$/,
+  "The database schema must be a lowercase identifier of at most 63 characters",
+);
 export const PostgresStorageConfigurationSchema = z.strictObject({
   engine: z.literal("postgresql"),
   url: z.string().min(1),
   mode: z.enum(["local", "cluster"]),
+  schema: DatabaseSchemaNameSchema.optional(),
 });
 export const StorageConfigurationSchema = z.discriminatedUnion("engine", [
   SqliteConfigurationSchema,
@@ -28,6 +36,26 @@ export const StorageConfigurationSchema = z.discriminatedUnion("engine", [
 ]);
 export type StorageConfiguration = z.infer<typeof StorageConfigurationSchema>;
 export type StorageEngine = StorageConfiguration["engine"];
+type PostgresStorageConfiguration = z.infer<typeof PostgresStorageConfigurationSchema>;
+function databaseSchema(configuration: PostgresStorageConfiguration): string
+{
+  return configuration.schema ?? defaultDatabaseSchema;
+}
+function quotedSchema(schema: string): string
+{
+  return `"${schema}"`;
+}
+/**
+ * Puts the configured schema in a migration written for the default one. The default schema leaves the text exactly as
+ * written. `gateway.workspace_id` is the setting that row-level security reads, not a schema, and is never rewritten.
+ */
+function migrationForSchema(migration: string, schema: string): string
+{
+  if (schema === defaultDatabaseSchema) return migration;
+  return migration
+    .replace(/\bCREATE SCHEMA gateway\b/g, `CREATE SCHEMA ${quotedSchema(schema)}`)
+    .replace(/\bgateway\.(?!workspace_id\b)/g, `${quotedSchema(schema)}.`);
+}
 interface LockResult
 {
   acquired: boolean;
@@ -109,7 +137,7 @@ export class GatewayStorage
         this.logger.error({ event: "gateway_database_idle_connection_failed" });
       });
       this.database = new Kysely<GatewayTables>({ dialect: new PostgresDialect({ pool }) }).withSchema(
-        "gateway",
+        databaseSchema(configuration),
       );
     }
     else
@@ -157,8 +185,9 @@ export class GatewayStorage
   }
   async verify(): Promise<void>
   {
-    if (this.engine === "postgresql")
+    if (this.configuration.engine === "postgresql")
     {
+      const schema = databaseSchema(this.configuration);
       const version = (await sql<ServerVersion>`SHOW server_version_num`.execute(this.database)).rows[0];
       if (
         !version || Number(version.server_version_num) < 180000
@@ -173,7 +202,7 @@ export class GatewayStorage
       }
       const rows = (await sql<
         RlsTable
-      >`SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='gateway' AND c.relkind='r'`
+      >`SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=${schema} AND c.relkind='r'`
         .execute(this.database)).rows;
       if (
         !tenantTables.every(name =>
@@ -187,7 +216,7 @@ export class GatewayStorage
       }
       const policies = (await sql<
         WorkspacePolicy
-      >`SELECT tablename,qual,with_check FROM pg_policies WHERE schemaname='gateway'`.execute(
+      >`SELECT tablename,qual,with_check FROM pg_policies WHERE schemaname=${schema}`.execute(
         this.database,
       )).rows;
       const expected =
@@ -645,89 +674,98 @@ export async function migrateGatewayStorage(input: unknown): Promise<void>
     }
     return;
   }
+  const schema = databaseSchema(configuration);
+  const versionTable = `${quotedSchema(schema)}.schema_version`;
+  const migration = async (name: string): Promise<string> =>
+    migrationForSchema(
+      await readFile(new URL(`../../../migrations/${name}`, import.meta.url), "utf8"),
+      schema,
+    );
   const connection = new pg.Client({ connectionString: configuration.url });
   try
   {
     await connection.connect();
     await connection.query("SELECT pg_advisory_lock(hashtextextended('gateway:migrations',0))");
-    const existing = await connection.query("SELECT to_regclass('gateway.account') existing");
+    const existing = await connection.query("SELECT to_regclass($1) existing", [
+      `${quotedSchema(schema)}.account`,
+    ]);
     if (!existing.rows[0]?.existing)
     {
       await connection.query(
-        await readFile(new URL("../../../migrations/001_gateway_core.sql", import.meta.url), "utf8"),
+        await migration("001_gateway_core.sql"),
       );
     }
-    const marker = await connection.query("SELECT to_regclass('gateway.schema_version') existing");
+    const marker = await connection.query("SELECT to_regclass($1) existing", [versionTable]);
     if (!marker.rows[0]?.existing)
     {
       await connection.query(
-        await readFile(new URL("../../../migrations/002_storage_version.sql", import.meta.url), "utf8"),
+        await migration("002_storage_version.sql"),
       );
     }
-    const current = await connection.query("SELECT version FROM gateway.schema_version");
+    const current = await connection.query(`SELECT version FROM ${versionTable}`);
     if (current.rows.length === 1 && current.rows[0]?.version === 2)
     {
       await connection.query(
-        await readFile(new URL("../../../migrations/003_command_ingress.sql", import.meta.url), "utf8"),
+        await migration("003_command_ingress.sql"),
       );
     }
-    const placementVersion = await connection.query("SELECT version FROM gateway.schema_version");
+    const placementVersion = await connection.query(`SELECT version FROM ${versionTable}`);
     if (placementVersion.rows.length === 1 && placementVersion.rows[0]?.version === 3)
     {
       await connection.query(
-        await readFile(new URL("../../../migrations/004_runtime_placement.sql", import.meta.url), "utf8"),
+        await migration("004_runtime_placement.sql"),
       );
     }
-    const eventsVersion = await connection.query("SELECT version FROM gateway.schema_version");
+    const eventsVersion = await connection.query(`SELECT version FROM ${versionTable}`);
     if (eventsVersion.rows.length === 1 && eventsVersion.rows[0]?.version === 4)
     {
       await connection.query(
-        await readFile(new URL("../../../migrations/005_public_events.sql", import.meta.url), "utf8"),
+        await migration("005_public_events.sql"),
       );
     }
-    const webhookVersion = await connection.query("SELECT version FROM gateway.schema_version");
+    const webhookVersion = await connection.query(`SELECT version FROM ${versionTable}`);
     if (webhookVersion.rows.length === 1 && webhookVersion.rows[0]?.version === 5)
     {
       await connection.query(
-        await readFile(new URL("../../../migrations/006_webhook_outbox.sql", import.meta.url), "utf8"),
+        await migration("006_webhook_outbox.sql"),
       );
     }
-    const streamsVersion = await connection.query("SELECT version FROM gateway.schema_version");
+    const streamsVersion = await connection.query(`SELECT version FROM ${versionTable}`);
     if (streamsVersion.rows.length === 1 && streamsVersion.rows[0]?.version === 6)
     {
       await connection.query(
-        await readFile(new URL("../../../migrations/007_redis_streams.sql", import.meta.url), "utf8"),
+        await migration("007_redis_streams.sql"),
       );
     }
-    const historyVersion = await connection.query("SELECT version FROM gateway.schema_version");
+    const historyVersion = await connection.query(`SELECT version FROM ${versionTable}`);
     if (historyVersion.rows.length === 1 && historyVersion.rows[0]?.version === 7)
     {
       await connection.query(
-        await readFile(new URL("../../../migrations/008_message_history.sql", import.meta.url), "utf8"),
+        await migration("008_message_history.sql"),
       );
     }
-    const workspaceVersion = await connection.query("SELECT version FROM gateway.schema_version");
+    const workspaceVersion = await connection.query(`SELECT version FROM ${versionTable}`);
     if (workspaceVersion.rows.length === 1 && workspaceVersion.rows[0]?.version === 8)
     {
       await connection.query(
-        await readFile(new URL("../../../migrations/009_workspace_storage.sql", import.meta.url), "utf8"),
+        await migration("009_workspace_storage.sql"),
       );
     }
-    const registrationVersion = await connection.query("SELECT version FROM gateway.schema_version");
+    const registrationVersion = await connection.query(`SELECT version FROM ${versionTable}`);
     if (registrationVersion.rows.length === 1 && registrationVersion.rows[0]?.version === 9)
     {
       await connection.query(
-        await readFile(new URL("../../../migrations/010_account_registration.sql", import.meta.url), "utf8"),
+        await migration("010_account_registration.sql"),
       );
     }
-    const refusalVersion = await connection.query("SELECT version FROM gateway.schema_version");
+    const refusalVersion = await connection.query(`SELECT version FROM ${versionTable}`);
     if (refusalVersion.rows.length === 1 && refusalVersion.rows[0]?.version === 10)
     {
       await connection.query(
-        await readFile(new URL("../../../migrations/011_daily_limit_refusal.sql", import.meta.url), "utf8"),
+        await migration("011_daily_limit_refusal.sql"),
       );
     }
-    const version = await connection.query("SELECT version FROM gateway.schema_version");
+    const version = await connection.query(`SELECT version FROM ${versionTable}`);
     if (version.rows.length !== 1 || version.rows[0]?.version !== schemaVersion)
     {
       throw new Error("Unsupported PostgreSQL schema version");
@@ -773,17 +811,23 @@ export async function revertGatewayStorage(input: unknown): Promise<void>
     }
     return;
   }
+  const schema = databaseSchema(configuration);
   const connection = new pg.Client({ connectionString: configuration.url });
   try
   {
     await connection.connect();
     await connection.query("SELECT pg_advisory_lock(hashtextextended('gateway:migrations',0))");
-    if (needsRevert((await connection.query("SELECT version FROM gateway.schema_version")).rows))
+    if (
+      needsRevert((await connection.query(`SELECT version FROM ${quotedSchema(schema)}.schema_version`)).rows)
+    )
     {
       await connection.query(
-        await readFile(
-          new URL("../../../migrations/down/011_daily_limit_refusal.sql", import.meta.url),
-          "utf8",
+        migrationForSchema(
+          await readFile(
+            new URL("../../../migrations/down/011_daily_limit_refusal.sql", import.meta.url),
+            "utf8",
+          ),
+          schema,
         ),
       );
     }

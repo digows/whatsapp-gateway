@@ -5,12 +5,18 @@ import { Gateway } from "../src/application/gateway.ts";
 import { SqlGatewayEventLog } from "../src/infrastructure/sql/event-log.ts";
 import { migrateGatewayStorage, openGatewayStorage } from "../src/infrastructure/sql/storage.ts";
 import { ControlledConnection } from "./support/controlled-connection.ts";
+import { testSchemaSetting } from "./support/database-schema.ts";
 const postgresUrl = process.env["GATEWAY_TEST_DATABASE_URL"];
 if (!postgresUrl) throw new Error("Explicit isolated fixtures required");
 
 test("the echo of a message the account sent is not received, while its owner's own self-chat message is", async () =>
 {
-  const configuration = { engine: "postgresql", url: postgresUrl, mode: "cluster" } as const;
+  const configuration = {
+    engine: "postgresql",
+    url: postgresUrl,
+    mode: "cluster",
+    ...testSchemaSetting,
+  } as const;
   await migrateGatewayStorage(configuration);
   const storage = await openGatewayStorage(configuration);
   const store = storage.workspace(randomUUID());

@@ -24,6 +24,7 @@ import {
   type StorageConfiguration,
 } from "../src/infrastructure/sql/storage.ts";
 import { ControlledConnection } from "./support/controlled-connection.ts";
+import { testSchemaSetting } from "./support/database-schema.ts";
 import { NativeSocketFixture } from "./support/native-socket.ts";
 const temporaryRoot = process.env["TMPDIR"];
 const postgresUrl = process.env["GATEWAY_TEST_DATABASE_URL"];
@@ -36,7 +37,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
     const workspaceId = randomUUID();
     const configuration: StorageConfiguration = engine === "sqlite"
       ? { engine, workspaceId, filename: join(directory, "fleet.sqlite"), mode: "local" }
-      : { engine, url: postgresUrl, mode: "cluster" };
+      : { engine, url: postgresUrl, mode: "cluster", ...testSchemaSetting };
     await migrateGatewayStorage(configuration);
     const storage = await openGatewayStorage(configuration);
     const store = storage.workspace(workspaceId);
@@ -121,7 +122,12 @@ for (const engine of ["sqlite", "postgresql"] as const)
 
 test("PostgreSQL peers retain sticky capacity, hand off paired ownership and cannot steal a live advisory lease", async () =>
 {
-  const configuration: StorageConfiguration = { engine: "postgresql", url: postgresUrl, mode: "cluster" };
+  const configuration: StorageConfiguration = {
+    engine: "postgresql",
+    url: postgresUrl,
+    mode: "cluster",
+    ...testSchemaSetting,
+  };
   await migrateGatewayStorage(configuration);
   const firstStorage = await openGatewayStorage(configuration);
   const secondStorage = await openGatewayStorage(configuration);
@@ -299,7 +305,12 @@ test("SQLite participant never reopens an interrupted unpaired socket without an
 
 test("PostgreSQL coordinator election is transaction-exclusive and workspace-scoped", async () =>
 {
-  const configuration: StorageConfiguration = { engine: "postgresql", url: postgresUrl, mode: "cluster" };
+  const configuration: StorageConfiguration = {
+    engine: "postgresql",
+    url: postgresUrl,
+    mode: "cluster",
+    ...testSchemaSetting,
+  };
   const first = await openGatewayStorage(configuration);
   const second = await openGatewayStorage(configuration);
   const workspaceId = randomUUID();
@@ -660,7 +671,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
     const workspaceId = randomUUID();
     const configuration: StorageConfiguration = engine === "sqlite"
       ? { engine, workspaceId, mode: "local", filename: join(directory, "start.sqlite") }
-      : { engine, mode: "cluster", url: postgresUrl };
+      : { engine, mode: "cluster", ...testSchemaSetting, url: postgresUrl };
     await migrateGatewayStorage(configuration);
     const storage = await openGatewayStorage(configuration);
     const store = storage.workspace(workspaceId);

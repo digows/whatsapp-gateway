@@ -14,6 +14,7 @@ import {
   type StorageConfiguration,
 } from "../src/infrastructure/sql/storage.ts";
 import { SqlWebhookOutbox } from "../src/infrastructure/sql/webhook-outbox.ts";
+import { testSchemaSetting } from "./support/database-schema.ts";
 import { NativeSocketFixture } from "./support/native-socket.ts";
 
 const temporaryRoot = process.env["TMPDIR"];
@@ -54,7 +55,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
     const accountId = randomUUID();
     const configuration: StorageConfiguration = engine === "sqlite"
       ? { engine, workspaceId, filename: join(directory, "gateway.sqlite"), mode: "local" }
-      : { engine, url: postgresUrl, mode: "cluster" };
+      : { engine, url: postgresUrl, mode: "cluster", ...testSchemaSetting };
     await migrateGatewayStorage(configuration);
     const storage = await openGatewayStorage(configuration);
     const store = storage.workspace(workspaceId);
@@ -257,7 +258,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
     const secondAccountId = randomUUID();
     const configuration: StorageConfiguration = engine === "sqlite"
       ? { engine, workspaceId, filename: join(directory, "gateway.sqlite"), mode: "local" }
-      : { engine, url: postgresUrl, mode: "cluster" };
+      : { engine, url: postgresUrl, mode: "cluster", ...testSchemaSetting };
     const otherConfiguration: StorageConfiguration = engine === "sqlite"
       ? { engine, workspaceId: otherWorkspaceId, filename: join(directory, "other.sqlite"), mode: "local" }
       : configuration;

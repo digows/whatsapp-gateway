@@ -35,6 +35,12 @@ supported backend. Changing configuration does not transfer data between engines
 `runtime/migrations/sqlite/001_gateway_core.sql` plus `002_command_ingress.sql` `003_runtime_placement.sql` `004_public_events.sql` `005_webhook_outbox.sql`, `006_redis_streams.sql`, `007_message_history.sql` and `008_workspace_binding.sql`. Schema version metadata is intentionally system-level,
 not tenant-owned. Unknown versions fail instead of being reset. Migration does not convert legacy
 authentication directories or old deployments. PostgreSQL migration calls serialize on an advisory lock.
+The PostgreSQL configuration may name the schema of the gateway tables in `schema`, a lowercase identifier of at most
+63 characters; without it the tables live in `gateway`. The migrations are written for `gateway` and receive the
+configured name as a quoted identifier when they are applied, so the default runs them exactly as written; the
+`gateway.workspace_id` setting that row-level security reads is not a schema and is never renamed. Startup verifies
+row-level security in the configured schema, and every query of that storage uses it. The setting never moves
+tables between schemas.
 
 `revertGatewayStorage()`, the CLI's `migrate-down`, returns schema 11 to 10 with the scripts under
 `runtime/migrations/down`, for a 4.5 gateway to start on the same storage. It runs in one transaction with every

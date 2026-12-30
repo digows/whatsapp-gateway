@@ -7,12 +7,13 @@ import type { AccountLease } from "../src/domain/gateway-store.ts";
 import { SendOperation } from "../src/domain/send-operation.ts";
 import { PostgresGatewayStore } from "../src/infrastructure/postgres/gateway-store.ts";
 import { ControlledConnection } from "./support/controlled-connection.ts";
+import { testDatabaseSchema, testSchemaSetting } from "./support/database-schema.ts";
 
 const url = process.env["GATEWAY_TEST_DATABASE_URL"];
 if (!url) throw new Error("An owned disposable GATEWAY_TEST_DATABASE_URL is required");
 const workspace = randomUUID();
-const store = new PostgresGatewayStore(url, workspace);
-const other = new PostgresGatewayStore(url, randomUUID());
+const store = new PostgresGatewayStore(url, workspace, testSchemaSetting.schema);
+const other = new PostgresGatewayStore(url, randomUUID(), testSchemaSetting.schema);
 const sockets: ControlledConnection[] = [];
 const calibration = {
   minimumDelayMs: 0,
@@ -139,13 +140,16 @@ test("PostgreSQL RLS rejects tenant writes and unqualified reads cannot see anot
   const id = randomUUID();
   await other.createAccount(id);
   const rows = await store.transaction(async client =>
-    (await sql<Record<string, string>>`SELECT workspace_id FROM gateway.account`.execute(client)).rows
+    (await sql<Record<string, string>>`SELECT workspace_id FROM ${sql.table(`${testDatabaseSchema}.account`)}`
+      .execute(client)).rows
   );
   assert.ok(rows.every(row => row.workspace_id === workspace));
   await assert.rejects(
     store.transaction(async client =>
     {
-      await sql`INSERT INTO gateway.account(workspace_id,id) VALUES(${other.workspaceId},${randomUUID()})`
+      await sql`INSERT INTO ${
+        sql.table(`${testDatabaseSchema}.account`)
+      }(workspace_id,id) VALUES(${other.workspaceId},${randomUUID()})`
         .execute(client);
     }),
     /row-level security/,
@@ -162,7 +166,7 @@ class FailingCheckpointStore extends PostgresGatewayStore
 }
 test("native submission without a durable completion checkpoint remains UNKNOWN and cannot resend", async () =>
 {
-  const isolated = new FailingCheckpointStore(url!, randomUUID());
+  const isolated = new FailingCheckpointStore(url!, randomUUID(), testSchemaSetting.schema);
   const socket = new ControlledConnection();
   const worker = new Gateway(isolated, () => socket, calibration);
   const id = randomUUID();

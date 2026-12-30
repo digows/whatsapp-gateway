@@ -15,6 +15,7 @@ import {
   type StorageConfiguration,
 } from "../src/infrastructure/sql/storage.ts";
 import { ControlledConnection } from "./support/controlled-connection.ts";
+import { testDatabaseSchema, testSchemaSetting } from "./support/database-schema.ts";
 import { NativeSocketFixture } from "./support/native-socket.ts";
 
 const executeNode = promisify(execFile);
@@ -43,6 +44,7 @@ test("storage configuration rejects SQLite cluster mode and unsupported engines 
       filename: ":memory:",
       workspaceId: randomUUID(),
       mode: "cluster",
+      ...testSchemaSetting,
     }),
     /SQLite.*local/,
   );
@@ -88,7 +90,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
     const workspaceId = randomUUID();
     const configuration: StorageConfiguration = engine === "sqlite"
       ? { engine, workspaceId, filename: join(directory, "gateway.sqlite"), mode: "local" }
-      : { engine, url: postgresUrl, mode: "cluster" };
+      : { engine, url: postgresUrl, mode: "cluster", ...testSchemaSetting };
     let storage = await openMigrated(configuration);
     const otherWorkspaceId = randomUUID();
     const otherStorage = configuration.engine === "sqlite"
@@ -328,29 +330,41 @@ test("PostgreSQL startup refuses privileged roles, missing RLS and permissive re
   try
   {
     await admin.query(`CREATE DATABASE ${name}`);
-    await migrateGatewayStorage({ engine: "postgresql", url: isolatedAdminUrl.toString(), mode: "cluster" });
+    await migrateGatewayStorage({
+      engine: "postgresql",
+      url: isolatedAdminUrl.toString(),
+      mode: "cluster",
+      ...testSchemaSetting,
+    });
     await assert.rejects(
-      openGatewayStorage({ engine: "postgresql", url: isolatedAdminUrl.toString(), mode: "cluster" }),
+      openGatewayStorage({
+        engine: "postgresql",
+        url: isolatedAdminUrl.toString(),
+        mode: "cluster",
+        ...testSchemaSetting,
+      }),
       /superuser|BYPASSRLS/,
     );
     isolated = new pg.Client({ connectionString: isolatedAdminUrl.toString() });
     await isolated.connect();
     // Role name comes from the explicitly supplied fixture URL, quoted as an identifier.
+    const schema = isolated.escapeIdentifier(testDatabaseSchema);
     const role = "\"" + decodeURIComponent(isolatedRuntimeUrl.username).replaceAll("\"", "\"\"") + "\"";
     await isolated.query(
-      `GRANT USAGE ON SCHEMA gateway TO ${role}; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA gateway TO ${role}`,
+      `GRANT USAGE ON SCHEMA ${schema} TO ${role}; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA ${schema} TO ${role}`,
     );
     const configuration: StorageConfiguration = {
       engine: "postgresql",
       url: isolatedRuntimeUrl.toString(),
       mode: "cluster",
+      ...testSchemaSetting,
     };
     const valid = await openGatewayStorage(configuration);
     await valid.close();
-    await isolated.query("ALTER TABLE gateway.account DISABLE ROW LEVEL SECURITY");
+    await isolated.query(`ALTER TABLE ${schema}.account DISABLE ROW LEVEL SECURITY`);
     await assert.rejects(openGatewayStorage(configuration), /forced workspace RLS/);
     await isolated.query(
-      "ALTER TABLE gateway.account ENABLE ROW LEVEL SECURITY; ALTER POLICY workspace_boundary ON gateway.account USING (true) WITH CHECK (true)",
+      `ALTER TABLE ${schema}.account ENABLE ROW LEVEL SECURITY; ALTER POLICY workspace_boundary ON ${schema}.account USING (true) WITH CHECK (true)`,
     );
     await assert.rejects(openGatewayStorage(configuration), /RLS policies/);
   }
@@ -359,6 +373,81 @@ test("PostgreSQL startup refuses privileged roles, missing RLS and permissive re
     await isolated?.end();
     await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
     await admin.end();
+  }
+});
+
+test("a configured PostgreSQL schema holds every gateway table and leaves the default schema absent", async () =>
+{
+  const adminUrl = process.env["GATEWAY_TEST_ADMIN_DATABASE_URL"];
+  if (!adminUrl) throw new Error("Explicit owned fixture admin URL required for compatibility tests");
+  const name = "gateway_schema_" + randomUUID().replaceAll("-", "");
+  const schema = "configured_gateway";
+  const admin = new pg.Client({ connectionString: adminUrl });
+  await admin.connect();
+  const isolatedAdminUrl = new URL(adminUrl);
+  isolatedAdminUrl.pathname = "/" + name;
+  const isolatedRuntimeUrl = new URL(postgresUrl);
+  isolatedRuntimeUrl.pathname = "/" + name;
+  let isolated: pg.Client | undefined;
+  try
+  {
+    await admin.query(`CREATE DATABASE ${name}`);
+    const administration = {
+      engine: "postgresql",
+      url: isolatedAdminUrl.toString(),
+      mode: "cluster",
+      schema,
+    } as const;
+    await migrateGatewayStorage(administration);
+    await migrateGatewayStorage(administration);
+    isolated = new pg.Client({ connectionString: isolatedAdminUrl.toString() });
+    await isolated.connect();
+    const located = await isolated.query<
+      { readonly configured: string | null; readonly default: string | null }
+    >(
+      `SELECT to_regclass('${schema}.account')::text configured, to_regclass('gateway.account')::text "default"`,
+    );
+    assert.deepEqual(located.rows, [{ configured: `${schema}.account`, default: null }]);
+    const version = await isolated.query(`SELECT version FROM ${schema}.schema_version`);
+    assert.equal(version.rows.length, 1);
+    const role = "\"" + decodeURIComponent(isolatedRuntimeUrl.username).replaceAll("\"", "\"\"") + "\"";
+    await isolated.query(
+      `GRANT USAGE ON SCHEMA ${schema} TO ${role}; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA ${schema} TO ${role}`,
+    );
+    const storage = await openGatewayStorage({
+      engine: "postgresql",
+      url: isolatedRuntimeUrl.toString(),
+      mode: "cluster",
+      schema,
+    });
+    try
+    {
+      const workspace = storage.workspace(randomUUID());
+      const accountId = randomUUID();
+      await workspace.createAccount(accountId);
+      assert.equal((await workspace.account(accountId)).accountId, accountId);
+    }
+    finally
+    {
+      await storage.close();
+    }
+  }
+  finally
+  {
+    await isolated?.end();
+    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await admin.end();
+  }
+});
+
+test("PostgreSQL storage refuses a schema that is not a lowercase identifier before connecting", async () =>
+{
+  for (const schema of ["Gateway", "gateway;drop", "\"gateway\"", "1gateway", "", "a".repeat(64)])
+  {
+    await assert.rejects(
+      openGatewayStorage({ engine: "postgresql", url: "postgres://unused", mode: "cluster", schema }),
+      /schema/,
+    );
   }
 });
 

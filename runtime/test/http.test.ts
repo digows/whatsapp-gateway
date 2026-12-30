@@ -18,6 +18,7 @@ import {
   type StorageConfiguration,
 } from "../src/infrastructure/sql/storage.ts";
 import { ControlledConnection } from "./support/controlled-connection.ts";
+import { testSchemaSetting } from "./support/database-schema.ts";
 class InvalidResponseGateway extends Gateway
 {
   responseMode: "normal" | "scope" | "invalid" = "normal";
@@ -40,7 +41,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
     const workspaceId = randomUUID();
     const configuration: StorageConfiguration = engine === "sqlite"
       ? { engine, workspaceId, filename: join(directory, "http.sqlite"), mode: "local" }
-      : { engine, url: postgresUrl, mode: "cluster" };
+      : { engine, url: postgresUrl, mode: "cluster", ...testSchemaSetting };
     await migrateGatewayStorage(configuration);
     const storage = await openGatewayStorage(configuration);
     const store = storage.workspace(workspaceId);

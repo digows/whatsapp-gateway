@@ -19,6 +19,7 @@ import {
   type StorageConfiguration,
 } from "../src/infrastructure/sql/storage.ts";
 import { SqlWebhookOutbox } from "../src/infrastructure/sql/webhook-outbox.ts";
+import { testDatabaseSchema, testSchemaSetting } from "./support/database-schema.ts";
 
 const temporaryRoot = process.env["TMPDIR"];
 const postgresUrl = process.env["GATEWAY_TEST_DATABASE_URL"];
@@ -74,19 +75,35 @@ async function postgresStorage(): Promise<Reversible>
   const admin = new pg.Client({ connectionString: adminUrl! });
   await admin.connect();
   await admin.query(`CREATE DATABASE ${name}`);
-  await migrateGatewayStorage({ engine: "postgresql", url: isolated(adminUrl!), mode: "cluster" });
+  await migrateGatewayStorage({
+    engine: "postgresql",
+    url: isolated(adminUrl!),
+    mode: "cluster",
+    ...testSchemaSetting,
+  });
   const connection = new pg.Client({ connectionString: isolated(adminUrl!) });
   await connection.connect();
   const role = connection.escapeIdentifier(decodeURIComponent(new URL(postgresUrl!).username));
-  const tables = await connection.query("SELECT tablename FROM pg_tables WHERE schemaname='gateway'");
-  await connection.query(`ALTER SCHEMA gateway OWNER TO ${role}`);
+  const tables = await connection.query("SELECT tablename FROM pg_tables WHERE schemaname=$1", [
+    testDatabaseSchema,
+  ]);
+  await connection.query(`ALTER SCHEMA ${connection.escapeIdentifier(testDatabaseSchema)} OWNER TO ${role}`);
   for (const { tablename } of tables.rows)
   {
-    await connection.query(`ALTER TABLE gateway.${connection.escapeIdentifier(tablename)} OWNER TO ${role}`);
+    await connection.query(
+      `ALTER TABLE ${connection.escapeIdentifier(testDatabaseSchema)}.${
+        connection.escapeIdentifier(tablename)
+      } OWNER TO ${role}`,
+    );
   }
-  await connection.query("SET search_path TO gateway");
+  await connection.query(`SET search_path TO ${connection.escapeIdentifier(testDatabaseSchema)}`);
   return {
-    configuration: { engine: "postgresql", url: isolated(postgresUrl!), mode: "cluster" },
+    configuration: {
+      engine: "postgresql",
+      url: isolated(postgresUrl!),
+      mode: "cluster",
+      ...testSchemaSetting,
+    },
     query: async statement => (await connection.query(statement)).rows,
     async close()
     {
@@ -168,7 +185,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
       {
         assert.deepEqual(
           await query(
-            "SELECT count(*)::int AS open FROM pg_class c JOIN pg_policies p ON p.tablename=c.relname WHERE p.schemaname='gateway' AND c.relkind='r' AND NOT (c.relrowsecurity AND c.relforcerowsecurity)",
+            `SELECT count(*)::int AS open FROM pg_class c JOIN pg_policies p ON p.tablename=c.relname WHERE p.schemaname='${testDatabaseSchema}' AND c.relkind='r' AND NOT (c.relrowsecurity AND c.relforcerowsecurity)`,
           ),
           [{ open: 0 }],
         );

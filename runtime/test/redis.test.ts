@@ -19,6 +19,7 @@ import {
   type StorageConfiguration,
 } from "../src/infrastructure/sql/storage.ts";
 import { ControlledConnection } from "./support/controlled-connection.ts";
+import { testSchemaSetting } from "./support/database-schema.ts";
 const temporaryRoot = process.env["TMPDIR"];
 const postgresUrl = process.env["GATEWAY_TEST_DATABASE_URL"];
 const redisUrl = process.env["GATEWAY_TEST_REDIS_URL"];
@@ -34,7 +35,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
     const workspaceId = randomUUID();
     const configuration: StorageConfiguration = engine === "sqlite"
       ? { engine, workspaceId, filename: join(directory, "streams.sqlite"), mode: "local" }
-      : { engine, url: postgresUrl, mode: "cluster" };
+      : { engine, url: postgresUrl, mode: "cluster", ...testSchemaSetting };
     await migrateGatewayStorage(configuration);
     const storage = await openGatewayStorage(configuration);
     const accountId = randomUUID();
@@ -145,7 +146,7 @@ for (const engine of ["sqlite", "postgresql"] as const)
     const workspaceId = randomUUID();
     const configuration: StorageConfiguration = engine === "sqlite"
       ? { engine, workspaceId, filename: join(directory, "ack.sqlite"), mode: "local" }
-      : { engine, url: postgresUrl, mode: "cluster" };
+      : { engine, url: postgresUrl, mode: "cluster", ...testSchemaSetting };
     await migrateGatewayStorage(configuration);
     const storage = await openGatewayStorage(configuration);
     const store = storage.workspace(workspaceId);

@@ -6,11 +6,12 @@ import { Gateway } from "../src/application/gateway.ts";
 import { isSamePhone } from "../src/domain/phone-number.ts";
 import { BaileysConnection } from "../src/infrastructure/baileys/baileys-connection.ts";
 import { PostgresGatewayStore } from "../src/infrastructure/postgres/gateway-store.ts";
+import { testSchemaSetting } from "./support/database-schema.ts";
 import { NativeSocketFixture } from "./support/native-socket.ts";
 
 const url = process.env["GATEWAY_TEST_DATABASE_URL"];
 if (!url) throw new Error("Owned disposable database required");
-const store = new PostgresGatewayStore(url, randomUUID());
+const store = new PostgresGatewayStore(url, randomUUID(), testSchemaSetting.schema);
 after(async () =>
 {
   await store.close();
@@ -255,7 +256,7 @@ test("only the ninth digit of a Brazilian mobile is ignored", () =>
 test("a pairing code request alone is not a pairing: the next start registers again instead of logging in", async () =>
 {
   // Its own workspace, so restore sees no account another test paired.
-  const workspace = new PostgresGatewayStore(url, randomUUID());
+  const workspace = new PostgresGatewayStore(url, randomUUID(), testSchemaSetting.schema);
   const accountId = randomUUID();
   await workspace.registerAccount(accountId, resolved);
   const { gateway, sockets, drain } = pairingGateway(20, workspace);

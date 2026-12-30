@@ -142,6 +142,11 @@ legacy splitter or backend converter is supplied.
 
 For PostgreSQL, give a separate runtime role `USAGE` on schema `gateway` and `SELECT`, `INSERT`,
 `UPDATE`, `DELETE` on its tables. It must have neither superuser privileges nor `BYPASSRLS`.
+The tables live in schema `gateway` unless `storage.schema` names another one, a lowercase identifier of at most 63
+characters such as `"schema": "whatsapp_gateway"`. Set the same value in the administrative and runtime
+configurations: `migrate` creates that schema, and the runtime role needs `USAGE` on it instead. Without the setting
+every statement is exactly as before. The setting does not move existing tables; `gateway.workspace_id` is the
+row-level security setting, not a schema, and keeps its name.
 All tenant tables have forced RLS. SQLite provides local application isolation, not RLS equivalence.
 The HTTP transport authenticates configured bearer credentials and checks workspace/account grants.
 In-process embedders establish their own trusted workspace context.

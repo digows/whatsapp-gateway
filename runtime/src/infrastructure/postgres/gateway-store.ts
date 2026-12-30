@@ -3,9 +3,18 @@ import { GatewayStorage } from "../sql/storage.ts";
 export class PostgresGatewayStore extends SqlGatewayStore
 {
   private compatible: Promise<void> | undefined;
-  constructor(url: string, workspaceId: string)
+  /** `schema` names the PostgreSQL schema of the gateway tables; without it they live in the default one. */
+  constructor(url: string, workspaceId: string, schema?: string)
   {
-    super(new GatewayStorage({ engine: "postgresql", url, mode: "local" }), workspaceId);
+    super(
+      new GatewayStorage({
+        engine: "postgresql",
+        url,
+        mode: "local",
+        ...(schema === undefined ? {} : { schema }),
+      }),
+      workspaceId,
+    );
   }
   override async transaction<Result>(
     work: (transaction: GatewayTransaction) => Promise<Result>,
