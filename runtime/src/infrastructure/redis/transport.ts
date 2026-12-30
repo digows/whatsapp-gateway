@@ -82,6 +82,8 @@ export class GatewayRedisTransport
     bindings: readonly GatewayRedisAccountBinding[],
     private readonly logger: Logger = pino(),
     private readonly queries?: GatewayQueryService,
+    /** Whether this gateway reads an account's commands now; another gateway of the fleet may own its session. */
+    private readonly readsRequests: (accountId: string) => boolean = () => true,
   )
   {
     this.configuration = GatewayRedisConfigurationSchema.parse(configuration);
@@ -256,6 +258,7 @@ export class GatewayRedisTransport
     let consumed = 0;
     for (const binding of await this.bindings())
     {
+      if (!this.readsRequests(binding.accountId)) continue;
       const streams = gatewayStreamNames(configuration.prefix, {
         workspaceId: this.store.workspaceId,
         accountId: binding.accountId,

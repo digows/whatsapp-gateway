@@ -296,8 +296,12 @@ Runtime credentials also require INFO/stream operations/WAITAOF/TIME permissions
 
 The only command stream field is `payload`, UTF-8 JSON of `GatewayCommandSchema`. A per-boot consumer
 uses `XREADGROUP` in group `gateway` by default. It recovers idle PEL entries using `XAUTOCLAIM`, with
-30-second default idle threshold and a retained scan cursor. A shared consumer group need not receive
-on the native account owner: common SQL intake routes subsequent execution to the actual owner.
+30-second default idle threshold and a retained scan cursor. In a fleet, only the gateway that owns an
+account's session reads its command stream, so a query that needs the session is answered by the owner. An
+account without a live owner (off, blocked or beyond the fleet's capacity) is read by any gateway. Between two
+owners nobody reads it, and what waits is read by the next one: a stopping gateway hands over in about a
+second, and one that died is replaced when its membership expires. What a dead gateway had read and not
+acknowledged is reclaimed after the idle threshold. Commands still go through the common SQL intake.
 The runtime first persists validated commands and a source-message receipt/publication, then XACKs.
 Invalid version/schema, forged account scope and request-ID conflicts get a durable bounded rejection
 receipt before ACK. SQL failure leaves the source pending. Duplicate/reclaimed intake preserves the
@@ -935,16 +939,17 @@ request-byte limit also bounds upload sizes; it defaults to 1 MiB and allows up
 to 16 MiB JSON, independently of the native media limit.
 
 `group.get` returns `{ name }`, the subject WhatsApp currently gives a group chat the account
-belongs to. It is the one query that asks WhatsApp at query time: it is not routed to the session
-owner, so it fails on an instance that does not own the account, and without a paired, connected
-socket. It also fails for an address that is not
+belongs to. It asks WhatsApp at query time, so it needs the account's session owner with a paired,
+connected socket. Over Redis the owner reads it; over HTTP it fails on an instance that does not own
+the account. A query that the owner is answering while it stops can also fail, and may be asked again.
+It also fails for an address that is not
 a group, a group WhatsApp does not know or the account is not in, an empty name, or no answer within
 the registration timeout. The name is written by the group's participants; the gateway does not
 store it.
 
 `group.list` returns `{ groups }`, every group chat the account takes part in with the subject
 WhatsApp currently gives it, ordered by chat address. Like `group.get` it asks WhatsApp at query time,
-only on the instance that owns the account and with a paired, connected socket, and it fails
+with the same need for the session owner, and it fails
 otherwise; `GET .../groups` serves the same list over HTTP.
 
 `POST /v1/media` accepts `GatewayMediaUploadSchema` when private object storage is
@@ -956,8 +961,8 @@ filesystem store or put downloaded/uploaded bytes in SQL.
 Redis accepts the same queries and uploads on the account commands stream.
 Commands keep their durable SQL intake/receipt rule. Read queries and uploads
 reply directly on the results stream, using `GatewayQueryCloudEventSchema`, and
-XACK only after local Redis AOF confirmation of the reply. They never wait for a
-session owner. A crash before ACK may re-evaluate a query or repeat the identical
+XACK only after local Redis AOF confirmation of the reply. While an account changes
+owner they wait for the next one. A crash before ACK may re-evaluate a query or repeat the identical
 object PUT and publish another reply with a new event ID; correlate `requestId`.
 These replies have no SQL event sequence and are observations, not durable SQL
 query snapshots. An unavailable dependency produces an explicit failed reply;

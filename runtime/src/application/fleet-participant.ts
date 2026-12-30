@@ -28,6 +28,8 @@ export class GatewayFleetParticipant
   readonly runtimeId = randomUUID();
   private readonly configuration: FleetConfiguration;
   private readonly hosted = new Map<string, HostedFleetAccount>();
+  /** Every account's placement at the last reconciliation, when only live runtimes had accounts. */
+  private assignments: ReadonlyMap<string, DesiredAccount> = new Map();
   private readonly workers = new Map<string, Promise<void>>();
   private readonly recover = new Set<string>();
   private readonly worker: GatewayCommandWorker;
@@ -54,6 +56,19 @@ export class GatewayFleetParticipant
     if (request.workspaceId !== this.store.workspaceId) throw new Error("Desired account workspace mismatch");
     if (this.closing) throw new Error("Fleet participant is closed");
     return this.store.setDesired(request);
+  }
+  /**
+   * Whether this runtime reads the requests of an account: its session owner does, or any runtime when none has it.
+   * Between two owners nobody reads, so a request that only an owner can answer waits for the next one.
+   */
+  readsRequests(accountId: string): boolean
+  {
+    if (this.closing) return false;
+    const desired = this.assignments.get(accountId);
+    if (!desired || desired.assignedRuntimeId === null) return true;
+    const hosted = this.hosted.get(accountId);
+    return desired.assignedRuntimeId === this.runtimeId && hosted?.revision === desired.revision
+      && hosted.lease.alive;
   }
   async start(): Promise<void>
   {
@@ -125,6 +140,7 @@ export class GatewayFleetParticipant
     const assignments = new Map(
       (await this.store.assignments()).map(account => [account.accountId, account]),
     );
+    this.assignments = assignments;
     for (const [accountId, hosted] of this.hosted)
     {
       const desired = assignments.get(accountId);

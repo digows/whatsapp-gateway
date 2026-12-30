@@ -144,6 +144,12 @@ export class GatewayRuntime
       );
       const fleet = new SqlFleetStore(store);
       const queries = new GatewayQueryService(store, gateway, new SqlGatewayHistory(store), gateway);
+      const participant = new GatewayFleetParticipant(
+        fleet,
+        gateway,
+        entry.fleet,
+        this.scopeLogger("fleet").child({ workspaceId: entry.workspaceId }),
+      );
       const redis = new GatewayRedisTransport(
         new SqlRedisStreamStore(store),
         configuration.redis.transport,
@@ -157,6 +163,7 @@ export class GatewayRuntime
         ),
         this.scopeLogger("redis").child({ workspaceId: entry.workspaceId }),
         queries,
+        accountId => participant.readsRequests(accountId),
       );
       const outbox = new SqlWebhookOutbox(store, configuration.webhooks.policy);
       const workspace: RuntimeWorkspace = {
@@ -165,12 +172,7 @@ export class GatewayRuntime
         queries,
         fleet,
         commands: new GatewayCommandIngress(new SqlCommandInbox(store)),
-        participant: new GatewayFleetParticipant(
-          fleet,
-          gateway,
-          entry.fleet,
-          this.scopeLogger("fleet").child({ workspaceId: entry.workspaceId }),
-        ),
+        participant,
         redis,
         removal: new AccountRemoval(
           store,
