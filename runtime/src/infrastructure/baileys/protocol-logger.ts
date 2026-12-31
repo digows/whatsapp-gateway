@@ -22,6 +22,8 @@ const streamErrorToken = /^[A-Za-z0-9_.-]{1,64}$/u;
 
 type StreamErrorDetails = {
   reason?: string;
+  /** For the reason `ack`, the kind of stanza that WhatsApp never saw acknowledged. */
+  class?: string;
   type?: string;
   code?: string;
 };
@@ -90,18 +92,20 @@ export class BaileysProtocolLogger implements NativeLogger
   }
 }
 
-/** The reason WhatsApp gave for closing the stream: the reason element's name, its type and the stream code. */
+/** The reason WhatsApp gave for closing the stream: the reason element's name, class and type, and the stream code. */
 function describeStreamError(value: unknown): StreamErrorDetails | undefined
 {
   if (typeof value !== "object" || value === null) return undefined;
   const reasonNode = "reasonNode" in value ? value.reasonNode : undefined;
   const fullErrorNode = "fullErrorNode" in value ? value.fullErrorNode : undefined;
   const reason = token(nodeField(reasonNode, "tag"));
+  const stanzaClass = token(nodeAttribute(reasonNode, "class"));
   const type = token(nodeAttribute(reasonNode, "type"));
   const code = token(nodeAttribute(fullErrorNode, "code"));
-  if (reason === undefined && type === undefined && code === undefined) return undefined;
+  if ([reason, stanzaClass, type, code].every((detail) => detail === undefined)) return undefined;
   return {
     ...(reason === undefined ? {} : { reason }),
+    ...(stanzaClass === undefined ? {} : { class: stanzaClass }),
     ...(type === undefined ? {} : { type }),
     ...(code === undefined ? {} : { code }),
   };

@@ -1,5 +1,11 @@
 import type { USyncQuery, USyncQueryResult } from "baileys";
-import type { AnyMessageContent, AuthenticationState, MiscMessageGenerationOptions, WASocket } from "baileys";
+import type {
+  AnyMessageContent,
+  AuthenticationState,
+  BinaryNode,
+  MiscMessageGenerationOptions,
+  WASocket,
+} from "baileys";
 import { EventEmitter } from "node:events";
 import { setImmediate } from "node:timers/promises";
 import type { SocketConfiguration } from "../../src/infrastructure/baileys/baileys-connection.ts";
@@ -15,6 +21,7 @@ export class NativeSocketFixture
   readonly events = new EventEmitter();
   readonly transport = new EventEmitter();
   readonly sent: SentNative[] = [];
+  readonly acknowledged: BinaryNode[] = [];
   readonly authentication: AuthenticationState;
   registration: RegistrationQuery | undefined;
   /** The subject each group's metadata carries; a group not listed fails like an unknown group. */
@@ -52,12 +59,17 @@ export class NativeSocketFixture
         {
           return fixture.closed;
         },
+        on: (event: string, listener: (stanza: BinaryNode) => void) => this.transport.on(event, listener),
         once: (event: string, listener: () => void) => this.transport.once(event, listener),
         removeListener: (event: string, listener: () => void) =>
           this.transport.removeListener(event, listener),
         close: async () => this.close(),
       },
       end: () => this.close(),
+      sendMessageAck: async (stanza: BinaryNode) =>
+      {
+        this.acknowledged.push(stanza);
+      },
       sendPresenceUpdate: async () => undefined,
       onWhatsApp: async (...values: string[]) =>
         values.map(value => ({ exists: true, jid: `${value}@s.whatsapp.net` })),

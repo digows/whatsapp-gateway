@@ -11,6 +11,7 @@ type ProtocolRecord = {
   signalHash?: string;
   streamError?: {
     reason?: string;
+    class?: string;
     type?: string;
     code?: string;
   };
@@ -76,6 +77,22 @@ test("a stream error logs the reason WhatsApp gave without its addresses or keys
   assert.deepEqual(record.streamError, { reason: "conflict", type: "device_removed", code: "401" });
   assert.ok(!records.join("").includes("5511999999999"));
   assert.ok(!records.join("").includes("PRIVATE_"));
+});
+
+test("a stream error for a missing acknowledgement names the kind of stanza, never its id", () =>
+{
+  const { logger, records } = capture();
+  const reasonNode = {
+    tag: "ack",
+    attrs: { class: "status", type: "media", id: "3APRIVATEID", participant: "5511999999999@s.whatsapp.net" },
+  };
+  logger.error(
+    { reasonNode, fullErrorNode: { tag: "stream:error", attrs: {}, content: [reasonNode] } },
+    "stream errored out",
+  );
+  assert.deepEqual(parsed(records.at(-1)).streamError, { reason: "ack", class: "status", type: "media" });
+  assert.ok(!records.join("").includes("PRIVATE"));
+  assert.ok(!records.join("").includes("5511999999999"));
 });
 
 test("a stream error keeps only short protocol names and drops anything else", () =>

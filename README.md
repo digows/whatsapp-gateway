@@ -179,8 +179,10 @@ Available component overrides are `runtime`, `sessions`, `baileys`, `http`, `red
 route, status and duration. Protocol logs keep classified signals or hashes and safe error codes,
 without raw protocol objects, message bodies, QR/authentication material or credentials. A stream
 error WhatsApp sends to close the connection is logged as `stream errored out` with `streamError`:
-the reason element's name, its `type` and the stream code, such as `conflict`, `device_removed` and
-`401`, each kept only when it is a short protocol name. Intentional socket shutdown is logged at debug
+the reason element's name, its `class` and `type` and the stream code, such as `conflict`,
+`device_removed` and `401`, each kept only when it is a short protocol name. Contacts' status updates
+are acknowledged to WhatsApp and dropped; `acknowledgedStatuses` in `socket_disconnected` counts those
+of the connection that ended. Intentional socket shutdown is logged at debug
 level without an error stack. The libsignal dependency is patched (`patches/`) so it never writes a
 Signal session, with its keys, to the console.
 
