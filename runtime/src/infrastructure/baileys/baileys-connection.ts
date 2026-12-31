@@ -48,6 +48,7 @@ import {
 import { BaileysMessageCache } from "./baileys-message-cache.ts";
 import { prepareOutboundContent } from "./baileys-outbound-content.ts";
 import { closeBaileysSocket, withBaileysTimeout } from "./baileys-socket-lifecycle.ts";
+import { acknowledgeStatuses } from "./baileys-status-acknowledgement.ts";
 import { BaileysProtocolLogger } from "./protocol-logger.ts";
 import type { WhatsAppWebVersionSource } from "./whatsapp-web-version.ts";
 export type SocketConfiguration = Parameters<typeof makeWASocket>[0];
@@ -194,6 +195,7 @@ export class BaileysConnection implements WhatsAppConnection
     if (this.stopped || !this.lease.alive || !this.authentication || this.socket) return;
     const socket = this.openSocket(this.authentication, version);
     this.socket = socket;
+    const acknowledgedStatuses = acknowledgeStatuses(socket, this.logger);
     const createdGroups = new Set<string>();
     let pairingCode: string | undefined;
     // One code request per socket, whether WhatsApp answered it or not: asking again risks its rate limits.
@@ -298,6 +300,7 @@ export class BaileysConnection implements WhatsAppConnection
             event: "socket_disconnected",
             paired,
             disconnectCode: code,
+            acknowledgedStatuses: acknowledgedStatuses(),
             failure: describeWhatsAppError(error),
           });
           this.socket = null;

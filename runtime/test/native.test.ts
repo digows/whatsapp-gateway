@@ -554,6 +554,54 @@ test("repeated QR observations do not extend the bounded unpaired attempt", asyn
   }
 });
 
+test("every connection of an account acknowledges the statuses it receives, and records none", async () =>
+{
+  const recorded = () =>
+    isolatedStore.transaction(async client =>
+      (await sql<Record<string, string>>`SELECT count(*) FROM ${sql.table(`${testDatabaseSchema}.event`)}
+        WHERE account_id=${id}`.execute(client)).rows[0]?.["count"]
+    );
+  const isolatedStore = new PostgresGatewayStore(url, randomUUID(), testSchemaSetting.schema);
+  const id = randomUUID();
+  const localSockets: NativeSocketFixture[] = [];
+  let connection: BaileysConnection | undefined;
+  const instance = new Gateway(isolatedStore, (_account, lease) =>
+  {
+    connection = new BaileysConnection(isolatedStore, lease, media, configuration =>
+    {
+      const socket = new NativeSocketFixture(configuration);
+      localSockets.push(socket);
+      return socket.socket;
+    });
+    return connection;
+  });
+  try
+  {
+    await isolatedStore.createAccount(id);
+    await instance.start(id);
+    localSockets[0]?.pair();
+    localSockets[0]?.update("open");
+    await connection?.drainEvents();
+    localSockets[0]?.update("close", 515);
+    await connection?.drainEvents();
+    assert.equal(localSockets.length, 2);
+    const events = await recorded();
+    for (const [index, socket] of localSockets.entries())
+    {
+      const status = { tag: "status", attrs: { id: `S${index}`, from: "status@broadcast" } };
+      socket.transport.emit("CB:status", status);
+      assert.deepEqual(socket.acknowledged, [status]);
+    }
+    await connection?.drainEvents();
+    assert.equal(await recorded(), events);
+  }
+  finally
+  {
+    await instance.close();
+    await isolatedStore.close();
+  }
+});
+
 test("an unsupported inbound message retains its failure and does not stop subsequent user messages", async () =>
 {
   const id = randomUUID();
