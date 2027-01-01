@@ -1,0 +1,21 @@
+# WhatsApp Gateway for AI Agents
+
+> Self-hosted WhatsApp API for AI agents, in TypeScript, built on Baileys. HTTP, signed webhooks and Redis Streams; SQLite or PostgreSQL;
+> several numbers in one gateway. MIT license. It connects as a WhatsApp Web linked device and is not Meta's official API. It has no MCP server.
+
+## Ready prompts
+
+- [All prompts and what to know first](https://github.com/digows/whatsapp-gateway/blob/main/prompts/README.md)
+- [Connect Muse](https://github.com/digows/whatsapp-gateway/blob/main/prompts/muse.md)
+- [Connect Grok Bot](https://github.com/digows/whatsapp-gateway/blob/main/prompts/grok-bot.md)
+- [Connect dots](https://github.com/digows/whatsapp-gateway/blob/main/prompts/dots.md)
+- [Connect any other agent](https://github.com/digows/whatsapp-gateway/blob/main/prompts/other-agents.md)
+- [Let a coding agent install the gateway](https://github.com/digows/whatsapp-gateway/blob/main/prompts/install.md)
+
+## Documentation
+
+- [README and quick start](https://github.com/digows/whatsapp-gateway/blob/main/README.md)
+- [Integrate an application: HTTP, webhooks, Redis, Chat SDK, Mastra](https://github.com/digows/whatsapp-gateway/blob/main/docs/integration.md)
+- [Run and operate](https://github.com/digows/whatsapp-gateway/blob/main/docs/operations.md)
+- [Exact behavior and failure modes](https://github.com/digows/whatsapp-gateway/blob/main/docs/use-cases/gateway-core.md)
+- [Configuration example](https://github.com/digows/whatsapp-gateway/blob/main/config/operator.example.json)
