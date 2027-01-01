@@ -7,7 +7,7 @@ import {
 } from "@digows/whatsapp-gateway-contracts";
 import type { GatewayPrincipal } from "../domain/authorization.ts";
 import type { GatewayCommandInbox } from "../domain/command-inbox.ts";
-import { DailyLimitReachedError } from "../domain/errors.ts";
+import { DailyLimitReachedError, SendInterruptedError } from "../domain/errors.ts";
 import type { AccountLease } from "../domain/gateway-store.ts";
 
 export class GatewayCommandIngress
@@ -80,6 +80,8 @@ export class GatewayCommandWorker
         await this.inbox.refuse(lease, claim, error.retryAt);
         return true;
       }
+      // This gateway is stopping the account: the claim stays for its next owner, who sends with the same key.
+      if (error instanceof SendInterruptedError) return false;
       // Lost ownership leaves the claim recoverable. A live owner's execution failure is terminal.
       await this.inbox.fail(lease, claim, "EXECUTION_FAILED");
       return true;

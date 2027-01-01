@@ -152,7 +152,9 @@ is on again returns the recorded refusal; a new `requestId` with a new `idempote
 desired state was ever recorded for keeps its commands waiting, as before.
 
 A new ownership generation can reclaim interrupted EXECUTING commands; wall-clock age never steals
-work from a live owner. Stale claims cannot commit after ownership changes. A native send accepted
+work from a live owner. A send that the owner's own stop interrupts before the message is written is one of them: its
+command stays EXECUTING, its operation is PENDING, and the next owner sends it once with the same operation key and
+native ID. When the message may have left, the operation is UNKNOWN and is not repeated. Stale claims cannot commit after ownership changes. A native send accepted
 before an ingress-completion failure is replayed through its original operation key. Interrupted
 IN_FLIGHT sends recover as UNKNOWN and remain UNKNOWN in the command response, with no automatic
 resend. COMPLETED means command evaluation finished; it does not turn UNKNOWN into success or
@@ -606,7 +608,8 @@ account is not in, is therefore a preparation failure: nothing is sent, the comm
 Once IN_FLIGHT, Baileys still asks WhatsApp for the recipients' devices and keys before it writes the message, and says
 so right before the write through `onDispatch`. A failure or timeout before that point cancels the send: a cancelled
 message can no longer be written, however late WhatsApp answers, so the operation ends FAILED and the account stays
-connected. The log line `gateway_send_not_sent` marks it. Baileys prepares one message at a time, so while it still
+connected. The log line `gateway_send_not_sent` marks it. When what ended it was the gateway stopping the account, the
+operation goes back to PENDING for the next owner instead, and the log line is `gateway_send_interrupted`. Baileys prepares one message at a time, so while it still
 waits for such an answer, the sends that follow can end the same way. From the write on, a timeout, an interrupted
 operation or a lost confirmation leaves UNKNOWN. A replay never resets UNKNOWN into PENDING. The socket is quarantined after
 ambiguous sends. A replacement owner recovers interrupted IN_FLIGHT work as UNKNOWN. An already

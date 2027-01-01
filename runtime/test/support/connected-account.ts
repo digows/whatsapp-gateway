@@ -92,7 +92,8 @@ export class ConnectedAccount
       socket,
     );
   }
-  async send(recipientAddress: string, idempotencyKey: string): Promise<GatewayCommandResult>
+  /** With `ends` false, the command is left open, as when the gateway stops during the send. */
+  async send(recipientAddress: string, idempotencyKey: string, ends = true): Promise<GatewayCommandResult>
   {
     const requestId = randomUUID();
     const message: OutboundMessage = {
@@ -111,7 +112,7 @@ export class ConnectedAccount
       type: "send",
       message,
     });
-    assert.equal(await new GatewayCommandWorker(this.inbox, this.gateway).runOne(this.lease), true);
+    assert.equal(await new GatewayCommandWorker(this.inbox, this.gateway).runOne(this.lease), ends);
     return this.inbox.result(this.accountId, requestId);
   }
   /** Nothing went out, the caller can tell, and the account still works. */
@@ -129,6 +130,10 @@ export class ConnectedAccount
   refusals(): unknown[]
   {
     return this.logged.filter(line => line["event"] === "group_send_refused").map(line => line["reason"]);
+  }
+  async stop(): Promise<void>
+  {
+    await this.gateway.close();
   }
   async close(): Promise<void>
   {

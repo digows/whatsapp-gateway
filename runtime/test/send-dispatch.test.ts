@@ -74,6 +74,40 @@ for (const [chat, recipient] of [["private", person], ["group", group]] as const
     }
   });
 
+  test(`a ${chat} send that the gateway's stop interrupts before the write stays for the next owner`, async () =>
+  {
+    const account = await ConnectedAccount.open();
+    try
+    {
+      let answer = (): void => undefined;
+      const asked = new Promise<void>(resolve =>
+      {
+        account.socket.lookup = () =>
+        {
+          resolve();
+          return new Promise(settle => answer = settle);
+        };
+      });
+      const sending = account.send(recipient, "interrupted", false);
+      await asked;
+      await account.stop();
+      const result = await sending;
+      // WhatsApp's answer comes after the stop, and the message still does not leave.
+      answer();
+      await delay(50);
+      assert.equal(result.state, "EXECUTING");
+      const operation = await account.store.operation(account.accountId, "interrupted");
+      assert.deepEqual([operation.state, operation.acceptedParts], ["PENDING", 0]);
+      assert.deepEqual(account.socket.sent, []);
+      assert.equal(events(account, "gateway_send_interrupted").length, 1);
+      assert.deepEqual(events(account, "gateway_send_not_sent"), []);
+    }
+    finally
+    {
+      await account.close();
+    }
+  });
+
   for (
     const [name, write] of [
       ["fails", () => Promise.reject(new Error("Connection Closed"))],

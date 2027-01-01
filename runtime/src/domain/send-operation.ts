@@ -88,6 +88,12 @@ export class SendOperation implements OperationResult
     if (this.state !== "IN_FLIGHT") throw new Error(`Cannot end operation as not sent in ${this.state}`);
     this.currentState = "FAILED";
   }
+  /** Gives back a dispatched operation that the account's stop interrupted, whose current part is sure not to have left. */
+  interrupted(): void
+  {
+    if (this.state !== "IN_FLIGHT") throw new Error(`Cannot interrupt operation in ${this.state}`);
+    this.currentState = "PENDING";
+  }
   unknown(): void
   {
     if (this.state !== "IN_FLIGHT") throw new Error("Only a dispatched operation can become UNKNOWN");

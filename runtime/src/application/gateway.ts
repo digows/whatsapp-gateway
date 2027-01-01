@@ -22,7 +22,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import pino, { type Logger } from "pino";
 import { z } from "zod";
 import type { WhatsAppConnection } from "../domain/connection.ts";
-import { AccountOwnedError } from "../domain/errors.ts";
+import { AccountOwnedError, DailyLimitReachedError, SendInterruptedError } from "../domain/errors.ts";
 import { type AccountLease, type GatewayStore } from "../domain/gateway-store.ts";
 import { defaultMaximumMediaBytes } from "../domain/media-bytes.ts";
 import { decodeWhatsAppMediaSource, type WhatsAppMediaSourceIdentity } from "../domain/media-source.ts";
@@ -206,6 +206,19 @@ class HostedAccount
   }
   async send(input: OutboundMessage): Promise<OperationResult>
   {
+    try
+    {
+      return await this.perform(input);
+    }
+    catch (error)
+    {
+      // The next owner repeats the key: what was written it finds ACCEPTED or UNKNOWN, and only the rest goes out.
+      if (!this.controller.signal.aborted || error instanceof DailyLimitReachedError) throw error;
+      throw new SendInterruptedError({ cause: error });
+    }
+  }
+  private perform(input: OutboundMessage): Promise<OperationResult>
+  {
     return this.run(async () =>
     {
       const operation = await this.store.reserve(
@@ -277,13 +290,16 @@ class HostedAccount
           {
             if (operation.is("IN_FLIGHT") && attempt.cancel())
             {
-              operation.notSent();
+              const stopping = this.controller.signal.aborted;
+              if (stopping) operation.interrupted();
+              else operation.notSent();
               const context = {
                 accountId: this.lease.accountId,
                 operationKeyDigest: createHash("sha256").update(operation.key).digest("hex"),
               };
               const timedOut = error instanceof SendTimeoutError;
-              this.logger.warn({ event: "gateway_send_not_sent", ...context, timedOut });
+              if (stopping) this.logger.info({ event: "gateway_send_interrupted", ...context });
+              else this.logger.warn({ event: "gateway_send_not_sent", ...context, timedOut });
               // Baileys may still be waiting for WhatsApp; the cancelled attempt stops it before it writes.
               if (timedOut)
               {

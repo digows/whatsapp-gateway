@@ -50,6 +50,16 @@ export class GatewayResourceUnavailableError extends Error
   }
 }
 
+/** The gateway stopped the account before the message was written. Its next owner can send it with the same key. */
+export class SendInterruptedError extends Error
+{
+  constructor(options?: ErrorOptions)
+  {
+    super("Account stopped before the message left", options);
+    this.name = "SendInterruptedError";
+  }
+}
+
 export class UnpairedAccountRecoveryError extends Error
 {
   constructor()
