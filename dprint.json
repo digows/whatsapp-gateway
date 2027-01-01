@@ -14,7 +14,7 @@
     "tsconfig.json",
     "dprint.json",
     "**/tsconfig.build.json",
-    "scripts/**/*.mjs",
+    "scripts/**/*.{mjs,ts}",
     "config/*.json"
   ],
   "excludes": [

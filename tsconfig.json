@@ -28,6 +28,7 @@
   "include": [
     "runtime/src/**/*.ts",
     "runtime/test/**/*.ts",
-    "packages/**/*.ts"
+    "packages/**/*.ts",
+    "scripts/**/*.ts"
   ]
 }
