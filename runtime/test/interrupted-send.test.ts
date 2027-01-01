@@ -24,9 +24,13 @@ const temporaryRoot = process.env["TMPDIR"];
 const postgresUrl = process.env["GATEWAY_TEST_DATABASE_URL"];
 if (!temporaryRoot || !postgresUrl) throw new Error("Explicit isolated fixtures required");
 const logger = pino({ level: "silent" });
-type StopPoint = "waiting its turn" | "before the write" | "after the write";
+const sendTimeoutMs = 3000;
+type StopPoint = "waiting its turn" | "before the write" | "while its keys are saved" | "after the write";
 
-/** Holds a send at one point until the gateway stops the connection, which ends it as Baileys does. */
+/**
+ * Holds a send at one point until the gateway stops the connection, which ends it as Baileys does. A written message
+ * still has its keys to save, and is sent once they are.
+ */
 class HeldConnection extends ControlledConnection
 {
   private stopped = (): void => undefined;
@@ -37,13 +41,16 @@ class HeldConnection extends ControlledConnection
   }
   override async send(prepared: PreparedWhatsAppSend, attempt: SendAttempt): Promise<void>
   {
-    if (this.point === "after the write") await super.send(prepared, attempt);
+    if (this.point !== "before the write") await super.send(prepared, attempt);
     this.reached();
-    await this.stopping;
-    throw new Error("Connection Closed");
+    if (!await Promise.race([this.stopping, this.savingKeys])) throw new Error("Connection Closed");
   }
+  keysSaved = (): void => undefined;
+  private readonly savingKeys = new Promise<true>(resolve => this.keysSaved = () => resolve(true));
+  disconnected = false;
   override async stop(): Promise<void>
   {
+    this.disconnected = true;
     this.stopped();
   }
 }
@@ -60,6 +67,13 @@ async function interruptSend(engine: "sqlite" | "postgresql", point: StopPoint)
   const storage = await openGatewayStorage(configuration);
   const store = storage.workspace(workspaceId);
   const { accountId } = await store.createAccount();
+  const states: string[] = [];
+  const setState = store.setState.bind(store);
+  store.setState = async (lease, state, ...details) =>
+  {
+    states.push(state);
+    await setState(lease, state, ...details);
+  };
   const fleet = new SqlFleetStore(store);
   const principal = new GatewayPrincipal("fixture", [{ workspaceId, accountIds: "*" }]);
   const ingress = new GatewayCommandIngress(fleet.commands);
@@ -70,7 +84,7 @@ async function interruptSend(engine: "sqlite" | "postgresql", point: StopPoint)
     const gateway = new Gateway(
       store,
       () => connection,
-      { minimumDelayMs: spacingMs, maximumDelayMs: spacingMs, typingDelayMs: 0 },
+      { minimumDelayMs: spacingMs, maximumDelayMs: spacingMs, typingDelayMs: 0, sendTimeoutMs },
       undefined,
       logger,
     );
@@ -100,7 +114,8 @@ async function interruptSend(engine: "sqlite" | "postgresql", point: StopPoint)
   let reached = (): void => undefined;
   const holding = new Promise<void>(resolve => reached = resolve);
   const waits = point === "waiting its turn";
-  const first = waits ? open(new ControlledConnection(), 60000) : open(new HeldConnection(point, reached));
+  const held = new HeldConnection(point, reached);
+  const first = waits ? open(new ControlledConnection(), 60000) : open(held);
   await desire(0, true);
   await first.participant.tick();
   await store.writeAuthentication(await first.gateway.ownership(accountId), [{
@@ -121,6 +136,9 @@ async function interruptSend(engine: "sqlite" | "postgresql", point: StopPoint)
   return {
     store,
     accountId,
+    held,
+    states,
+    lease: await first.gateway.ownership(accountId),
     desire,
     result,
     stop: () => first.participant.close(),
@@ -177,12 +195,66 @@ for (const engine of ["sqlite", "postgresql"] as const)
       }
     });
   }
-  test(`${engine}: a send stopped after the write stays UNKNOWN and is not repeated`, async () =>
+  test(`${engine}: a send stopped while its keys are saved ends ACCEPTED, and what arrives meanwhile is kept`, async () =>
+  {
+    const send = await interruptSend(engine, "while its keys are saved");
+    try
+    {
+      const stopping = send.stop();
+      // Long enough for the account to be closing, and the keys are still not saved.
+      await delay(500);
+      await send.held.events.received({
+        channel: "WHATSAPP",
+        contentKind: "TEXT",
+        channelMessageId: randomUUID(),
+        mentionsReceiver: false,
+        senderAddress: "200@s.whatsapp.net",
+        receivingAddress: "100@s.whatsapp.net",
+        chatAddress: "200@s.whatsapp.net",
+        occurredAt: new Date().toISOString(),
+        text: "arrives meanwhile",
+      }, "{}");
+      assert.equal(send.held.disconnected, false);
+      send.held.keysSaved();
+      await stopping;
+      assert.equal((await send.operation()).state, "ACCEPTED");
+      assert.equal((await send.store.account(send.accountId)).state, "STOPPED");
+      assert.deepEqual(send.states, ["CONNECTED", "STOPPED"]);
+      await send.next();
+      assert.equal((await send.result()).state, "COMPLETED");
+      assert.equal(send.sent().length, 1);
+    }
+    finally
+    {
+      await send.close();
+    }
+  });
+  test(`${engine}: a gateway that loses the account during the stop disconnects at once`, async () =>
   {
     const send = await interruptSend(engine, "after the write");
     try
     {
+      const startedAt = Date.now();
+      const stopping = send.stop();
+      send.lease.lose();
+      assert.equal(send.held.disconnected, true);
+      await stopping;
+      assert.ok(Date.now() - startedAt < sendTimeoutMs);
+    }
+    finally
+    {
+      await send.close();
+    }
+  });
+  test(`${engine}: a written send that never ends is cut at its timeout, stays UNKNOWN and is not repeated`, async () =>
+  {
+    const send = await interruptSend(engine, "after the write");
+    try
+    {
+      const startedAt = Date.now();
       await send.stop();
+      assert.ok(Date.now() - startedAt < sendTimeoutMs + 3000);
+      assert.equal((await send.store.account(send.accountId)).state, "STOPPED");
       await send.next();
       const result = await send.result();
       assert.ok(result.response?.type === "send");

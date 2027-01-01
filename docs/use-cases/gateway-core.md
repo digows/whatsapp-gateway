@@ -520,8 +520,9 @@ built without a revision source keeps the Baileys default.
 `restore()` makes one pass over this workspace's accounts with saved paired credentials (a signed
 device identity); it skips
 accounts already owned elsewhere. It does not continuously claim idle accounts or initiate new QR
-pairing for logged-out accounts. Stop drains work, closes the socket, flushes authentication and
-releases ownership. It is a technical stop, not a durable administrative disable policy.
+pairing for logged-out accounts. Stop waits for the send in progress, at most `sendTimeoutMs`, and keeps what arrives
+meanwhile; then it closes the socket, flushes authentication and releases ownership. A written message so ends ACCEPTED
+instead of UNKNOWN. An account whose ownership was lost disconnects at once. It is a technical stop, not a durable administrative disable policy.
 
 Known ownership loss stops future scheduling and stale database writes/callbacks. PostgreSQL cannot
 fence an already-dispatched remote WhatsApp effect. A connection partition therefore cannot be

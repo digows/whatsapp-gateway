@@ -87,6 +87,8 @@ class HostedAccount
       {
         this.logger.error({ event: "gateway_account_cleanup_failed", accountId: this.lease.accountId });
       });
+      // Another gateway may connect now, so this one does not wait for the send in progress; `close` reports a failure.
+      void this.connection.stop().catch(() => undefined);
     };
     await this.connection.start(await this.store.account(this.lease.accountId), {
       state: async (state, jid, qr, pairingCode) =>
@@ -117,7 +119,8 @@ class HostedAccount
       },
       received: async (message, native) =>
       {
-        if (!this.lease.alive || this.controller.signal.aborted) throw new Error("Account ownership lost");
+        // A closing account still keeps what arrives: refusing it would close the socket under the send it waits for.
+        if (!this.lease.alive) throw new Error("Account ownership lost");
         if (
           message.senderAddress === message.receivingAddress
           && await this.store.hasSent(this.lease.accountId, message.channelMessageId)
@@ -352,6 +355,11 @@ class HostedAccount
       await Promise.allSettled([...this.activities.values()].map(activity => activity.stop()));
       try
       {
+        // A send that is being written still ends ACCEPTED, instead of in a doubt that only this stop would cause.
+        if (this.lease.alive)
+        {
+          await bounded(this.queue, this.configuration.sendTimeoutMs).catch(() => undefined);
+        }
         await this.connection.stop();
         await this.queue;
         if (this.lease.alive) await this.store.setState(this.lease, "STOPPED");
